@@ -2,11 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import {
   AlertTriangle,
   AlignCenter,
-  Bold,
-  Camera,
-  CheckSquare,
   ChevronLeft,
-  Code,
   Code2,
   Columns2,
   FileCode2,
@@ -14,38 +10,21 @@ import {
   Focus,
   FolderOpen,
   FolderTree,
-  Heading1,
-  Heading2,
-  Heading3,
-  Highlighter,
   History,
   Image as ImageIcon,
-  Italic,
-  Link,
-  List,
-  ListOrdered,
   ListTree,
-  Menu,
-  Minus,
   Moon,
   PanelLeft,
-  Quote,
-  Redo2,
   Search,
   Settings,
-  Sparkles,
-  Strikethrough,
   Sun,
-  Table as TableIcon,
-  Undo2,
   X,
 } from 'lucide-react'
-import type { AiOperation, FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
+import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
 import { FileTree } from '@renderer/components/FileTree'
 import { IconButton } from '@renderer/components/IconButton'
 import { MarkdownEditor, type EditorCommands, type EditorPreview } from '@renderer/components/MarkdownEditor'
 import { getSearchPatternError, type TextSearchOptions } from '@shared/text-search'
-import { AiPanel } from '@renderer/components/AiPanel'
 import { Outline } from '@renderer/components/Outline'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
 import { CodeRunnerDialog } from '@renderer/components/CodeRunnerDialog'
@@ -83,9 +62,6 @@ function normalizeDocumentPath(value: string): string {
 const DEFAULT_SIDEBAR_WIDTH = 280
 const MIN_SIDEBAR_WIDTH = 220
 const MAX_SIDEBAR_WIDTH = 480
-const DEFAULT_AI_PANEL_WIDTH = 380
-const MIN_AI_PANEL_WIDTH = 300
-const MAX_AI_PANEL_WIDTH = 560
 
 function readStoredPanelWidth(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -123,17 +99,14 @@ export function App() {
   const [mode, setMode] = useState<MarkdownMode>('wysiwyg')
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('outline')
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem('markdown-desk-sidebar') !== 'closed')
-  const [aiOpen, setAiOpen] = useState(() => localStorage.getItem('markdown-desk-ai-panel') === 'open')
   const [sidebarWidth, setSidebarWidth] = useState(() => readStoredPanelWidth('markdown-desk-sidebar-width', DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH))
-  const [aiPanelWidth, setAiPanelWidth] = useState(() => readStoredPanelWidth('markdown-desk-ai-width', DEFAULT_AI_PANEL_WIDTH, MIN_AI_PANEL_WIDTH, MAX_AI_PANEL_WIDTH))
-  const [resizingPanel, setResizingPanel] = useState<'sidebar' | 'ai' | null>(null)
+  const [resizingPanel, setResizingPanel] = useState<'sidebar' | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   const [wideEditor, setWideEditor] = useState(() => localStorage.getItem('markdown-desk-wide-editor') === 'on')
   const [quickOpenOpen, setQuickOpenOpen] = useState(false)
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
   const [linkPromptOpen, setLinkPromptOpen] = useState(false)
   const [linkPromptUrl, setLinkPromptUrl] = useState('https://')
-  const [appMenuPos, setAppMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [typewriterMode, setTypewriterMode] = useState(() => localStorage.getItem('markdown-desk-typewriter') === 'on')
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('markdown-desk-theme') as Theme | null) ?? 'light')
   const [documentThemeId, setDocumentThemeId] = useState(() => normalizeDocumentThemeId(localStorage.getItem('markdown-desk-document-theme') ?? DEFAULT_DOCUMENT_THEME_ID))
@@ -159,7 +132,6 @@ export function App() {
   const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState<EditorPreview | null>(null)
   const [previewZoom, setPreviewZoom] = useState(1)
-  const [aiAction, setAiAction] = useState<{ operation: AiOperation; prompt?: string; timestamp: number } | null>(null)
   const [recoveryBanner, setRecoveryBanner] = useState<{ path: string; snapshot: RecoverySnapshot } | null>(null)
   const [externalChangeBanner, setExternalChangeBanner] = useState<{ path: string; newContent: string } | null>(null)
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
@@ -274,7 +246,6 @@ export function App() {
   }, [])
 
   const handleRunCode = useCallback((lang: string, code: string, workingDirectory?: string) => {
-    setAiOpen(false)
     setRunnerDialog({ language: lang, code, workingDirectory })
   }, [])
 
@@ -927,11 +898,6 @@ export function App() {
     }
   }, [activePath, handleOutlineSelect, openDocument, outline, showNotice, workspaceRoot])
 
-  const handleTriggerAiAction = useCallback((operation: AiOperation, selectedText: string) => {
-    setAiAction({ operation, prompt: selectedText, timestamp: Date.now() })
-    setAiOpen(true)
-  }, [])
-
   const openWelcomeDocument = useCallback(() => {
     const existing = documentTabs.find((tab) => !tab.path && tab.markdown === WELCOME_DOCUMENT_MARKDOWN)
     if (existing) {
@@ -1054,10 +1020,6 @@ export function App() {
   }, [typewriterMode])
 
   useEffect(() => {
-    localStorage.setItem('markdown-desk-ai-panel', aiOpen ? 'open' : 'closed')
-  }, [aiOpen])
-
-  useEffect(() => {
     if (!preview) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setPreview(null)
@@ -1146,21 +1108,16 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [activePath, dirty, enqueueDocumentWrite, externalChangeBanner, markdown, mode, showNotice, workspaceRoot])
 
-  const startPanelResize = useCallback((panel: 'sidebar' | 'ai', event: ReactMouseEvent<HTMLDivElement>) => {
+  const startPanelResize = useCallback((_panel: 'sidebar', event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault()
     const startX = event.clientX
-    const startWidth = panel === 'sidebar' ? sidebarWidth : aiPanelWidth
-    setResizingPanel(panel)
+    const startWidth = sidebarWidth
+    setResizingPanel('sidebar')
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const delta = moveEvent.clientX - startX
-      if (panel === 'sidebar') {
-        const nextWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(startWidth + delta)))
-        setSidebarWidth(nextWidth)
-      } else {
-        const nextWidth = Math.max(MIN_AI_PANEL_WIDTH, Math.min(MAX_AI_PANEL_WIDTH, Math.round(startWidth - delta)))
-        setAiPanelWidth(nextWidth)
-      }
+      const nextWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(startWidth + delta)))
+      setSidebarWidth(nextWidth)
     }
 
     const onMouseUp = () => {
@@ -1171,15 +1128,11 @@ export function App() {
 
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
-  }, [aiPanelWidth, sidebarWidth])
+  }, [sidebarWidth])
 
   useEffect(() => {
     try { localStorage.setItem('markdown-desk-sidebar-width', String(sidebarWidth)) } catch { /* ignore */ }
   }, [sidebarWidth])
-
-  useEffect(() => {
-    try { localStorage.setItem('markdown-desk-ai-width', String(aiPanelWidth)) } catch { /* ignore */ }
-  }, [aiPanelWidth])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1279,26 +1232,6 @@ export function App() {
     return items.filter((item) => item.label.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)).slice(0, 20)
   }, [activateDocumentTab, documentTabs, fileTree, openDocument, quickOpenQuery, workspaceRoot])
 
-  const appMenuItems = useMemo<ContextMenuItem[]>(() => [
-    { id: 'menu-new', label: '新建文档', shortcut: 'Ctrl+N', onClick: () => newDocument() },
-    { id: 'menu-open-file', label: '打开文件…', shortcut: 'Ctrl+O', onClick: () => void window.desktop.openMarkdownDialog() },
-    { id: 'menu-open-ws', label: '打开工作区…', shortcut: 'Ctrl+Shift+O', onClick: () => void openWorkspace() },
-    { id: 'menu-quick-open', label: '快速跳转文档…', shortcut: 'Ctrl+Shift+P', onClick: () => { setQuickOpenQuery(''); setQuickOpenOpen(true) } },
-    { type: 'separator' },
-    { id: 'menu-save', label: '保存', shortcut: 'Ctrl+S', onClick: () => void saveDocument() },
-    { id: 'menu-save-as', label: '另存为…', shortcut: 'Ctrl+Shift+S', onClick: () => void saveAs() },
-    { type: 'separator' },
-    { id: 'menu-exp-html', label: '导出 HTML…', onClick: () => void exportDocument('html') },
-    { id: 'menu-exp-pdf', label: '导出 PDF…', onClick: () => void exportDocument('pdf') },
-    { id: 'menu-exp-docx', label: '导出 Word (.docx)…', onClick: () => void exportDocument('docx') },
-    { id: 'menu-print', label: '打印…', shortcut: 'Ctrl+P', onClick: () => void window.desktop.print() },
-    { type: 'separator' },
-    { id: 'menu-themes', label: '文档主题设置…', onClick: () => handleOpenSettings('theme') },
-    { id: 'menu-settings', label: '首选项与设置…', shortcut: 'Ctrl+,', onClick: () => handleOpenSettings('runners') },
-    { id: 'menu-shortcuts', label: '快捷键参考', onClick: () => setShortcutsOpen(true) },
-    { id: 'menu-welcome', label: '功能全景指南', onClick: () => openWelcomeDocument() },
-  ], [exportDocument, handleOpenSettings, newDocument, openWelcomeDocument, openWorkspace, saveAs, saveDocument])
-
   return (
     <div
       className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}${wideEditor ? ' is-wide-editor' : ''}`}
@@ -1306,7 +1239,6 @@ export function App() {
       style={{
         '--editor-zoom': zoom,
         '--sidebar-width': `${sidebarWidth}px`,
-        '--ai-panel-width': `${aiPanelWidth}px`,
       } as CSSProperties}
     >
       <style data-document-theme="active">{scopeDocumentThemeCss(documentThemeCss)}</style>
@@ -1498,21 +1430,6 @@ export function App() {
             </div>
           )}
           <div className="document-tabs-bar">
-            <div className="document-tabs-leading">
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="主菜单"
-                title="文件与功能菜单"
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  setAppMenuPos((cur) => (cur ? null : { x: rect.left, y: rect.bottom + 4 }))
-                }}
-              >
-                <Menu size={16} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-              <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
-            </div>
             <div
               className="document-tabs"
               role="tablist"
@@ -1571,52 +1488,7 @@ export function App() {
                 <span aria-hidden="true">+</span>
               </button>
             </div>
-            <div className="document-tabs-actions" role="toolbar" aria-label="编辑器工具栏">
-              <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
-              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
-              <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
-              <span className="toolbar-divider" aria-hidden="true" />
-              <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
-              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
-              <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
-            </div>
           </div>
-          {mode === 'wysiwyg' && !focusMode && (
-            <div className="editor-format-bar" role="toolbar" aria-label="格式工具栏">
-              <div className="format-bar-group">
-                <button type="button" className="format-bar-btn" title="撤销 (Ctrl+Z)" aria-label="撤销" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.undo()}><Undo2 size={14} /></button>
-                <button type="button" className="format-bar-btn" title="重做 (Ctrl+Y)" aria-label="重做" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.redo()}><Redo2 size={14} /></button>
-              </div>
-              <span className="format-bar-divider" aria-hidden="true" />
-              <div className="format-bar-group">
-                <button type="button" className="format-bar-btn" title="一级标题 (Ctrl+1)" aria-label="一级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(1)}><Heading1 size={15} /></button>
-                <button type="button" className="format-bar-btn" title="二级标题 (Ctrl+2)" aria-label="二级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(2)}><Heading2 size={15} /></button>
-                <button type="button" className="format-bar-btn" title="三级标题 (Ctrl+3)" aria-label="三级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(3)}><Heading3 size={15} /></button>
-              </div>
-              <span className="format-bar-divider" aria-hidden="true" />
-              <div className="format-bar-group">
-                <button type="button" className="format-bar-btn" title="加粗 (Ctrl+B)" aria-label="加粗" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBold()}><Bold size={14} /></button>
-                <button type="button" className="format-bar-btn" title="斜体 (Ctrl+I)" aria-label="斜体" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleItalic()}><Italic size={14} /></button>
-                <button type="button" className="format-bar-btn" title="删除线 (Ctrl+Shift+X)" aria-label="删除线" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleStrike()}><Strikethrough size={14} /></button>
-                <button type="button" className="format-bar-btn" title="高亮标记" aria-label="高亮标记" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleHighlight()}><Highlighter size={14} /></button>
-                <button type="button" className="format-bar-btn" title="行内代码 (Ctrl+Shift+`)" aria-label="行内代码" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleInlineCode()}><Code size={14} /></button>
-              </div>
-              <span className="format-bar-divider" aria-hidden="true" />
-              <div className="format-bar-group">
-                <button type="button" className="format-bar-btn" title="无序列表 (Ctrl+Shift+8)" aria-label="无序列表" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBulletList()}><List size={14} /></button>
-                <button type="button" className="format-bar-btn" title="有序列表 (Ctrl+Shift+7)" aria-label="有序列表" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleOrderedList()}><ListOrdered size={14} /></button>
-                <button type="button" className="format-bar-btn" title="任务清单 (Ctrl+Shift+9)" aria-label="任务清单" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleTaskList()}><CheckSquare size={14} /></button>
-              </div>
-              <span className="format-bar-divider" aria-hidden="true" />
-              <div className="format-bar-group">
-                <button type="button" className="format-bar-btn" title="引用块 (Ctrl+Shift+Q)" aria-label="引用块" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBlockquote()}><Quote size={14} /></button>
-                <button type="button" className="format-bar-btn" title="代码块 (Ctrl+Shift+K)" aria-label="代码块" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleCodeBlock()}><FileCode2 size={14} /></button>
-                <button type="button" className="format-bar-btn" title="插入表格" aria-label="插入表格" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.insertTable()}><TableIcon size={14} /></button>
-                <button type="button" className="format-bar-btn" title="插入链接 (Ctrl+K)" aria-label="插入链接" onMouseDown={(e) => e.preventDefault()} onClick={insertLink}><Link size={14} /></button>
-                <button type="button" className="format-bar-btn" title="分割线" aria-label="分割线" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.insertHorizontalRule()}><Minus size={14} /></button>
-              </div>
-            </div>
-          )}
           {tabContextMenu && tabContextMenuItems.length > 0 && (
             <ContextMenu
               x={tabContextMenu.x}
@@ -1642,49 +1514,24 @@ export function App() {
                 onDropImage={handleDropImage}
                 onOpenPreview={handleOpenPreview}
                 onNavigateLink={handleNavigateLink}
-                onTriggerAiAction={handleTriggerAiAction}
                 onRunCode={handleRunCode}
               />
             </article>
           </div>
 
           <footer className="status-bar">
-            <div className="status-left">
-              {activePath ? (
-                <button
-                  type="button"
-                  className="status-path-btn"
-                  title={`在文件夹中显示：${activePath}`}
-                  onClick={() => void window.desktop.showInFolder(activePath)}
-                >
-                  <span className={`status-dot is-${autoSaveStatus}`} aria-hidden="true" />
-                  <span className="status-path-text">{documentTitle}</span>
-                </button>
-              ) : (
-                <span className="status-path-label">{documentTitle}</span>
-              )}
-              {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
+            <div className="status-controls">
+              <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
+              <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
+              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
+              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
+              <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
+              <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
+              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
+              <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
             </div>
             <span className="status-spacer" />
             <div className="status-info">
-              <button
-                type="button"
-                className={`status-pill-btn${wideEditor ? ' is-accent' : ''}`}
-                title={wideEditor ? '切换为标准阅读宽度' : '切换为宽屏阅读宽度'}
-                onClick={toggleWideEditor}
-              >
-                <Columns2 size={12} aria-hidden="true" />
-                <span>{wideEditor ? '宽屏' : '标准'}</span>
-              </button>
-              <button
-                type="button"
-                className={`status-pill-btn${typewriterMode ? ' is-accent' : ''}`}
-                title="打字机模式 (F9)"
-                onClick={() => setTypewriterMode((current) => !current)}
-              >
-                <AlignCenter size={12} aria-hidden="true" />
-                <span>打字机</span>
-              </button>
               <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.characters.toLocaleString()} 字符</span>
               <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.words.toLocaleString()} 词</span>
               <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
@@ -1706,34 +1553,11 @@ export function App() {
               >
                 {mode === 'source' ? 'Markdown 源码' : '所见即所得'}
               </button>
+              {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
               <span>UTF-8</span>
             </div>
           </footer>
         </section>
-
-        {aiOpen && (
-          <div
-            className={`panel-resizer is-ai-resizer${resizingPanel === 'ai' ? ' is-dragging' : ''}`}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整 AI 面板宽度"
-            title="拖拽调整 AI 面板宽度（双击恢复默认）"
-            onMouseDown={(event) => startPanelResize('ai', event)}
-            onDoubleClick={() => setAiPanelWidth(DEFAULT_AI_PANEL_WIDTH)}
-          />
-        )}
-        {aiOpen && (
-          <AiPanel
-            editorRef={editorRef}
-            markdown={markdown}
-            documentKey={activePath || activeTabId}
-            documentTitle={documentTitle}
-            initialAction={aiAction}
-            onClose={() => setAiOpen(false)}
-            onSelectLine={(line) => editorRef.current?.selectLine(line)}
-            onOpenSettings={handleOpenSettings}
-          />
-        )}
       </div>
 
       {searchOpen && (
@@ -2026,16 +1850,6 @@ export function App() {
           workingDirectory={runnerDialog.workingDirectory}
           onClose={() => setRunnerDialog(null)}
           onNotice={showNotice}
-        />
-      )}
-
-      {appMenuPos && (
-        <ContextMenu
-          x={appMenuPos.x}
-          y={appMenuPos.y}
-          items={appMenuItems}
-          ariaLabel="主菜单"
-          onClose={() => setAppMenuPos(null)}
         />
       )}
 

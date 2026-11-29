@@ -27,30 +27,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .app-shell {
   --canvas: #ffffff;
   --surface: #ffffff;
-  --surface-soft: #f7f6f3;
-  --surface-hover: #eeece7;
-  --sidebar: #f7f6f3;
-  --text: #1c1917;
-  --muted: #57534e;
-  --subtle: #78716c;
-  --border: #e7e5e4;
-  --border-strong: #d6d3d1;
-  --accent: #3b5bdb;
-  --accent-hover: #2f4bc4;
-  --accent-soft: #edf2ff;
-  --accent-soft-hover: #dbe4ff;
+  --surface-soft: #f6f8fa;
+  --surface-hover: #eaeef2;
+  --sidebar: #fafafa;
+  --text: #333333;
+  --muted: #666666;
+  --subtle: #8c959f;
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --accent: #4183c4;
+  --accent-hover: #2d6da8;
+  --accent-soft: #eef5fb;
+  --accent-soft-hover: #dceaf7;
   --accent-contrast: #ffffff;
-  --danger: #dc2626;
-  --danger-soft: #fef2f2;
-  --success: #16a34a;
-  --success-soft: #f0fdf4;
-  --scrollbar-thumb: #d6d3d1;
-  --scrollbar-thumb-hover: #a8a29e;
-  --shadow-sm: 0 1px 2px 0 rgb(28 25 23 / 0.05);
-  --shadow-md: 0 4px 12px -2px rgb(28 25 23 / 0.07), 0 2px 4px -2px rgb(28 25 23 / 0.04);
-  --shadow-lg: 0 12px 24px -4px rgb(28 25 23 / 0.1), 0 4px 8px -4px rgb(28 25 23 / 0.05);
-  --shadow-xl: 0 20px 36px -6px rgb(28 25 23 / 0.14), 0 8px 12px -6px rgb(28 25 23 / 0.06);
-  --editor-width: 820px;
+  --danger: #d93025;
+  --danger-soft: #fdebe9;
+  --success: #1e8e3e;
+  --success-soft: #e6f4ea;
+  --scrollbar-thumb: #c8cdd3;
+  --scrollbar-thumb-hover: #a0a7b0;
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-md: 0 4px 10px -2px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.04);
+  --shadow-lg: 0 12px 24px -4px rgb(0 0 0 / 0.1), 0 4px 8px -4px rgb(0 0 0 / 0.05);
+  --shadow-xl: 0 20px 32px -6px rgb(0 0 0 / 0.14), 0 8px 12px -6px rgb(0 0 0 / 0.06);
+  --editor-width: 860px;
   display: flex;
   width: 100%;
   height: 100%;
@@ -60,71 +60,71 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 
 .app-shell.is-wide-editor {
-  --editor-width: 1240px;
+  --editor-width: 1260px;
 }
 
 .theme-dark {
-  --canvas: #161618;
-  --surface: #1c1d21;
-  --surface-soft: #222328;
-  --surface-hover: #2c2e35;
-  --sidebar: #1a1b1e;
-  --text: #e7e5e4;
-  --muted: #a8a29e;
-  --subtle: #78716c;
-  --border: #2c2e35;
-  --border-strong: #3e404a;
-  --accent: #748ffc;
-  --accent-hover: #91a7ff;
-  --accent-soft: #1f2538;
-  --accent-soft-hover: #28304a;
-  --accent-contrast: #0f172a;
-  --danger: #f87171;
-  --danger-soft: #3b1d20;
-  --success: #4ade80;
-  --success-soft: #163322;
-  --scrollbar-thumb: #3e404a;
-  --scrollbar-thumb-hover: #575a68;
+  --canvas: #1e1e1e;
+  --surface: #252526;
+  --surface-soft: #2b2b2b;
+  --surface-hover: #353535;
+  --sidebar: #252526;
+  --text: #d4d4d4;
+  --muted: #9e9e9e;
+  --subtle: #707070;
+  --border: #363636;
+  --border-strong: #474747;
+  --accent: #6cb6ff;
+  --accent-hover: #90c8ff;
+  --accent-soft: #263849;
+  --accent-soft-hover: #30475c;
+  --accent-contrast: #141a20;
+  --danger: #f28b82;
+  --danger-soft: #3c2423;
+  --success: #81c995;
+  --success-soft: #1d3625;
+  --scrollbar-thumb: #505050;
+  --scrollbar-thumb-hover: #6c6c6c;
 }
 
 .app-shell[data-document-theme='github'] {
   --canvas: #ffffff;
   --surface: #ffffff;
-  --surface-soft: #f7f6f3;
-  --surface-hover: #eeece7;
-  --sidebar: #f7f6f3;
-  --text: #1c1917;
-  --muted: #57534e;
-  --subtle: #78716c;
-  --border: #e7e5e4;
-  --border-strong: #d6d3d1;
-  --accent: #3b5bdb;
-  --accent-hover: #2f4bc4;
-  --accent-soft: #edf2ff;
-  --accent-soft-hover: #dbe4ff;
+  --surface-soft: #f6f8fa;
+  --surface-hover: #eaeef2;
+  --sidebar: #fafafa;
+  --text: #24292f;
+  --muted: #57606a;
+  --subtle: #6e7781;
+  --border: #e5e7eb;
+  --border-strong: #d0d7de;
+  --accent: #4183c4;
+  --accent-hover: #2d6da8;
+  --accent-soft: #eef5fb;
+  --accent-soft-hover: #dceaf7;
   --accent-contrast: #ffffff;
-  --scrollbar-thumb: #d6d3d1;
-  --scrollbar-thumb-hover: #a8a29e;
+  --scrollbar-thumb: #c8cdd3;
+  --scrollbar-thumb-hover: #a0a7b0;
 }
 
 .app-shell.theme-dark[data-document-theme='github'] {
-  --canvas: #161618;
-  --surface: #1c1d21;
-  --surface-soft: #222328;
-  --surface-hover: #2c2e35;
-  --sidebar: #1a1b1e;
-  --text: #e7e5e4;
-  --muted: #a8a29e;
-  --subtle: #78716c;
-  --border: #2c2e35;
-  --border-strong: #3e404a;
-  --accent: #748ffc;
-  --accent-hover: #91a7ff;
-  --accent-soft: #1f2538;
-  --accent-soft-hover: #28304a;
-  --accent-contrast: #0f172a;
-  --scrollbar-thumb: #3e404a;
-  --scrollbar-thumb-hover: #575a68;
+  --canvas: #1e1e1e;
+  --surface: #252526;
+  --surface-soft: #2b2b2b;
+  --surface-hover: #353535;
+  --sidebar: #252526;
+  --text: #d4d4d4;
+  --muted: #9e9e9e;
+  --subtle: #707070;
+  --border: #363636;
+  --border-strong: #474747;
+  --accent: #6cb6ff;
+  --accent-hover: #90c8ff;
+  --accent-soft: #263849;
+  --accent-soft-hover: #30475c;
+  --accent-contrast: #141a20;
+  --scrollbar-thumb: #505050;
+  --scrollbar-thumb-hover: #6c6c6c;
 }
 
 .app-shell.theme-dark[data-document-theme='github'] .mojian-document,

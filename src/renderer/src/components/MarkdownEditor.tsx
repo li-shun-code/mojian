@@ -43,7 +43,6 @@ import {
   Redo2,
   Scissors,
   Sigma,
-  Sparkles,
   Strikethrough,
   Table as TableIcon,
   Trash2,
@@ -711,47 +710,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
           const items: ContextMenuItem[] = []
 
-          // 1. 文本选中状态：AI 创作与格式化
+          // 1. 文本选中状态：格式化与剪贴板
           if (selectedText.trim()) {
             items.push(
-              { type: 'header', label: 'AI 智能创作', icon: <Sparkles size={14} /> },
-              {
-                id: 'ai-polish',
-                label: 'AI 润色优化',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('polish', selectedText),
-              },
-              {
-                id: 'ai-expand',
-                label: 'AI 扩写丰富',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('expand', selectedText),
-              },
-              {
-                id: 'ai-shorten',
-                label: '精简摘要',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('shorten', selectedText),
-              },
-              {
-                id: 'ai-translate',
-                label: '中英双向翻译',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('translate', selectedText),
-              },
-              {
-                id: 'ai-proofread',
-                label: '错别字与语法纠错',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('proofread', selectedText),
-              },
-              {
-                id: 'ai-qa',
-                label: '向 AI 提问此内容…',
-                icon: <Sparkles size={14} />,
-                onClick: () => onTriggerAiActionRef.current?.('qa', selectedText),
-              },
-              { type: 'separator' },
               {
                 id: 'cut',
                 label: '剪切',
@@ -1815,16 +1776,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                 }}
               >
                 <Link size={14} />
-              </button>
-              <span className="bubble-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className="bubble-btn is-ai"
-                title="AI 润色选中文本"
-                onClick={() => onTriggerAiActionRef.current?.('polish', bubbleState.text)}
-              >
-                <Sparkles size={13} />
-                <span>润色</span>
               </button>
             </>
           )}

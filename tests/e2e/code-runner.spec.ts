@@ -70,15 +70,15 @@ test('renders code blocks with language badges, runs code, and opens settings mo
     const modal = page.locator('.settings-modal-card')
     await expect(modal).toBeVisible({ timeout: 10_000 })
     const runnersTab = modal.getByRole('tab', { name: '代码执行器' })
-    const aiTab = modal.getByRole('tab', { name: 'AI 助手模型' })
+    const themeTab = modal.getByRole('tab', { name: '主题' })
     await expect(runnersTab).toBeVisible()
-    await expect(aiTab).toBeVisible()
+    await expect(themeTab).toBeVisible()
     await expect(runnersTab).toHaveAttribute('aria-selected', 'true')
 
-    // Switch to AI tab and check content
-    await aiTab.click()
-    await expect(aiTab).toHaveAttribute('aria-selected', 'true')
-    await expect(modal.locator('#settings-ai-model')).toBeVisible()
+    // Switch to theme tab and check content
+    await themeTab.click()
+    await expect(themeTab).toHaveAttribute('aria-selected', 'true')
+    await expect(modal.locator('.settings-theme-tab')).toBeVisible()
 
     // Close settings modal
     await page.locator('.settings-modal-close').click()

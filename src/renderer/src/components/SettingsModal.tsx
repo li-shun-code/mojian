@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
-  BookOpen,
   Check,
   CheckCircle2,
   Eye,
@@ -21,7 +20,7 @@ import {
 import type { AppSettings, ExecutionRequest, RunnerDefinition, UpdateState } from '@shared/types'
 import { DocumentThemesTab } from '@renderer/components/DocumentThemesTab'
 
-export type SettingsTab = 'runners' | 'ai' | 'writing' | 'theme' | 'about'
+export type SettingsTab = 'runners' | 'theme' | 'about'
 
 const UPDATE_STATUS_TEXT: Record<UpdateState['status'], string> = {
   idle: '',
@@ -576,26 +575,6 @@ export function SettingsModal({
             >
               <Terminal size={16} strokeWidth={1.8} aria-hidden="true" />
               <span>代码执行器</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ai'}
-              className={`settings-modal-tab${activeTab === 'ai' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('ai')}
-            >
-              <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" />
-              <span>AI 助手模型</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'writing'}
-              className={`settings-modal-tab${activeTab === 'writing' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('writing')}
-            >
-              <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />
-              <span>写作偏好</span>
             </button>
             <button
               type="button"

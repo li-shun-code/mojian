@@ -103,7 +103,11 @@ test('supports Typora-style shortcuts and table context actions', async () => {
     })
 
     const editor = page.locator('.tiptap-editor')
-    await editor.getByText('准备使用快捷键', { exact: true }).click()
+    const targetParagraph = editor.getByText('准备使用快捷键', { exact: true })
+    await expect(targetParagraph).toBeVisible()
+    await expect(editor.locator('table')).toBeVisible()
+    await page.waitForTimeout(250)
+    await targetParagraph.click()
     await page.keyboard.press('Control+1')
     await expect(editor.locator('h1')).toHaveText('准备使用快捷键')
 
