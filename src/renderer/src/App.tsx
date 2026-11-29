@@ -1368,63 +1368,77 @@ export function App() {
               </div>
             </div>
           )}
-          <div
-            className="document-tabs"
-            role="tablist"
-            aria-label="打开的文档"
-            onDoubleClick={(event) => {
-              if (event.target === event.currentTarget) newDocument()
-            }}
-          >
-            {documentTabs.map((tab, index) => {
-              const unnamedIndex = documentTabs.slice(0, index + 1).filter((item) => !item.path && item.markdown !== WELCOME_DOCUMENT_MARKDOWN).length
-              const title = tab.path
-                ? tab.path.split(/[\\/]/).pop() ?? tab.path
-                : tab.markdown === WELCOME_DOCUMENT_MARKDOWN
-                  ? '功能介绍'
-                  : `未命名文档${unnamedIndex > 1 ? ` ${unnamedIndex}` : ''}`
-              const tabDirty = tab.id === activeTabId ? dirty : tab.markdown !== tab.savedMarkdown
-              return (
-                <div
-                  className={`document-tab${tab.id === activeTabId ? ' is-active' : ''}`}
-                  key={tab.id}
-                  onAuxClick={(event) => {
-                    if (event.button === 1) {
+          <div className="document-tabs-bar">
+            <div className="document-tabs-leading">
+              <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
+            </div>
+            <div
+              className="document-tabs"
+              role="tablist"
+              aria-label="打开的文档"
+              onDoubleClick={(event) => {
+                if (event.target === event.currentTarget) newDocument()
+              }}
+            >
+              {documentTabs.map((tab, index) => {
+                const unnamedIndex = documentTabs.slice(0, index + 1).filter((item) => !item.path && item.markdown !== WELCOME_DOCUMENT_MARKDOWN).length
+                const title = tab.path
+                  ? tab.path.split(/[\\/]/).pop() ?? tab.path
+                  : tab.markdown === WELCOME_DOCUMENT_MARKDOWN
+                    ? '功能介绍'
+                    : `未命名文档${unnamedIndex > 1 ? ` ${unnamedIndex}` : ''}`
+                const tabDirty = tab.id === activeTabId ? dirty : tab.markdown !== tab.savedMarkdown
+                return (
+                  <div
+                    className={`document-tab${tab.id === activeTabId ? ' is-active' : ''}`}
+                    key={tab.id}
+                    onAuxClick={(event) => {
+                      if (event.button === 1) {
+                        event.preventDefault()
+                        void closeDocumentTab(tab.id)
+                      }
+                    }}
+                    onContextMenu={(event) => {
                       event.preventDefault()
-                      void closeDocumentTab(tab.id)
-                    }
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    setTabContextMenu({ x: event.clientX, y: event.clientY, tabId: tab.id })
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab.id === activeTabId}
-                    className="document-tab-select"
-                    title={tab.path || title}
-                    onClick={() => void activateDocumentTab(tab.id)}
+                      setTabContextMenu({ x: event.clientX, y: event.clientY, tabId: tab.id })
+                    }}
                   >
-                    {tabDirty && <span className="document-tab-dirty" aria-label="有未保存的更改" />}
-                    <span>{title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="document-tab-close"
-                    aria-label={`关闭 ${title}`}
-                    title={`关闭 ${title}`}
-                    onClick={() => void closeDocumentTab(tab.id)}
-                  >
-                    <X size={13} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                </div>
-              )
-            })}
-            <button type="button" className="document-tab-new" aria-label="新建标签页" title="新建文档标签" onClick={newDocument}>
-              <span aria-hidden="true">+</span>
-            </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tab.id === activeTabId}
+                      className="document-tab-select"
+                      title={tab.path || title}
+                      onClick={() => void activateDocumentTab(tab.id)}
+                    >
+                      {tabDirty && <span className="document-tab-dirty" aria-label="有未保存的更改" />}
+                      <span>{title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="document-tab-close"
+                      aria-label={`关闭 ${title}`}
+                      title={`关闭 ${title}`}
+                      onClick={() => void closeDocumentTab(tab.id)}
+                    >
+                      <X size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </div>
+                )
+              })}
+              <button type="button" className="document-tab-new" aria-label="新建标签页" title="新建文档标签" onClick={newDocument}>
+                <span aria-hidden="true">+</span>
+              </button>
+            </div>
+            <div className="document-tabs-actions" role="toolbar" aria-label="编辑器工具栏">
+              <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
+              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
+              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
+              <span className="toolbar-divider" aria-hidden="true" />
+              <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
+              <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
+              <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
+            </div>
           </div>
           {tabContextMenu && tabContextMenuItems.length > 0 && (
             <ContextMenu
@@ -1458,17 +1472,6 @@ export function App() {
           </div>
 
           <footer className="status-bar">
-            <div className="status-controls">
-              <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
-              <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
-              <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
-              <span className="status-divider" aria-hidden="true" />
-              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
-              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
-              <span className="status-divider" aria-hidden="true" />
-              <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
-              <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
-            </div>
             <span className="status-spacer" />
             <div className="status-info">
               <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.characters.toLocaleString()} 字符</span>

@@ -540,18 +540,52 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   flex-direction: column;
   background: var(--canvas);
 }
-.document-tabs {
+.document-tabs-bar {
   display: flex;
   height: var(--chrome-header-height);
   min-height: var(--chrome-header-height);
   flex: 0 0 var(--chrome-header-height);
-  align-items: flex-end;
-  gap: 2px;
-  padding: 5px 8px 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+  align-items: center;
   border-bottom: 1px solid var(--border);
   background: var(--surface-soft);
+}
+.document-tabs-leading {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 0 4px 0 8px;
+}
+.document-tabs-leading .icon-button,
+.document-tabs-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  flex-basis: 28px;
+  border-radius: 6px;
+}
+.document-tabs-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px 0 6px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.toolbar-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border);
+}
+.document-tabs {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 5px 6px 0 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 .document-tabs::-webkit-scrollbar { display: none; }

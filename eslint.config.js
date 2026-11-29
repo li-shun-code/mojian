@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['out', 'release', 'node_modules', 'coverage'] },
+  { ignores: ['out', 'release', 'node_modules', 'coverage', 'src-tauri'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

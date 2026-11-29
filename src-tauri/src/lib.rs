@@ -1,0 +1,524 @@
+mod ai;
+mod export;
+mod menu;
+mod runner;
+mod storage;
+mod types;
+mod workspace;
+
+use ai::AiCancelRegistry;
+use runner::RunnerCancelRegistry;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use types::{
+    AiRequest, AiSettings, AiSettingsInput, AppSettings, DocumentThemeSummary, DocumentVersion,
+    DocumentVersionSummary, EnvStatus, ExecutionRequest, ExecutionResult, FileNode,
+    ImportedDocumentTheme, OpenedDocument, RecoverySnapshot, TextSearchOptions, UpdateState,
+    WorkspaceSearchResponse, WorkspaceSelection,
+};
+
+#[tauri::command]
+async fn choose_workspace(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(folder) = picked else {
+        return Ok(None);
+    };
+    let root = folder.into_path().map_err(|e| e.to_string())?;
+    let root_str = root.to_string_lossy().to_string();
+    let tree = workspace::list_workspace_tree(&root);
+    let _ = app.emit(
+        "workspace-selected",
+        WorkspaceSelection {
+            root: root_str.clone(),
+            tree,
+        },
+    );
+    Ok(Some(root_str))
+}
+
+#[tauri::command]
+async fn open_markdown_dialog(app: AppHandle) -> Result<(), String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown", "mdown", "mkdn", "mkd"])
+        .blocking_pick_file();
+    if let Some(file) = picked {
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let _ = app.emit(
+            "document-opened",
+            OpenedDocument {
+                path: path.to_string_lossy().to_string(),
+                content,
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_markdown_path(app: AppHandle, path: String) -> Result<(), String> {
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let _ = app.emit("document-opened", OpenedDocument { path, content });
+    Ok(())
+}
+
+#[tauri::command]
+fn list_workspace(root: String) -> Vec<FileNode> {
+    workspace::list_workspace_tree(Path::new(&root))
+}
+
+#[tauri::command]
+fn search_workspace(
+    root: String,
+    query: String,
+    options: TextSearchOptions,
+) -> Result<WorkspaceSearchResponse, String> {
+    workspace::search_workspace_files(Path::new(&root), &query, &options)
+}
+
+#[tauri::command]
+fn open_default_apps_settings() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        workspace::open_external_url("ms-settings:defaultapps")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn read_markdown(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_markdown(path: String, content: String, reason: Option<String>) -> Result<(), String> {
+    if let Some(parent) = Path::new(&path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&path, &content).map_err(|e| e.to_string())?;
+    let reason_str = reason.unwrap_or_else(|| "manual".to_string());
+    let _ = storage::save_document_version(&path, &content, &reason_str);
+    Ok(())
+}
+
+#[tauri::command]
+fn list_document_versions(path: String) -> Vec<DocumentVersionSummary> {
+    storage::list_document_versions(&path)
+}
+
+#[tauri::command]
+fn read_document_version(path: String, id: String) -> Option<DocumentVersion> {
+    storage::read_document_version(&path, &id)
+}
+
+#[tauri::command]
+async fn save_markdown_as(
+    app: AppHandle,
+    source_path: String,
+    content: String,
+) -> Result<Option<OpenedDocument>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .add_filter("Markdown", &["md", "markdown"]);
+    if !source_path.is_empty() {
+        if let Some(name) = Path::new(&source_path).file_name().and_then(|n| n.to_str()) {
+            dialog = dialog.set_file_name(name);
+        }
+    } else {
+        dialog = dialog.set_file_name("untitled.md");
+    }
+    let Some(target) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = target.into_path().map_err(|e| e.to_string())?;
+    fs::write(&path, &content).map_err(|e| e.to_string())?;
+    let path_str = path.to_string_lossy().to_string();
+    let _ = storage::save_document_version(&path_str, &content, "manual");
+    Ok(Some(OpenedDocument {
+        path: path_str,
+        content,
+    }))
+}
+
+#[tauri::command]
+fn copy_asset(source_path: String, workspace_root: String) -> Result<String, String> {
+    workspace::copy_asset_to_workspace(&source_path, &workspace_root)
+}
+
+#[tauri::command]
+async fn export_html(app: AppHandle, source_path: String, html: String) -> Result<bool, String> {
+    let default_name = Path::new(&source_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("{s}.html"))
+        .unwrap_or_else(|| "document.html".to_string());
+    let Some(target) = app
+        .dialog()
+        .file()
+        .add_filter("HTML", &["html", "htm"])
+        .set_file_name(&default_name)
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|e| e.to_string())?;
+    fs::write(path, html).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn export_pdf(window: WebviewWindow) -> Result<bool, String> {
+    window.print().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn export_docx(app: AppHandle, source_path: String, html: String) -> Result<bool, String> {
+    let default_name = Path::new(&source_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("{s}.docx"))
+        .unwrap_or_else(|| "document.docx".to_string());
+    let Some(target) = app
+        .dialog()
+        .file()
+        .add_filter("Word Document", &["docx"])
+        .set_file_name(&default_name)
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|e| e.to_string())?;
+    export::write_minimal_docx(&path, &html)?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn print_document(window: WebviewWindow) -> Result<bool, String> {
+    window.print().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn write_recovery(snapshot: RecoverySnapshot) -> Result<(), String> {
+    storage::write_recovery(&snapshot)
+}
+
+#[tauri::command]
+fn read_recovery(path: String) -> Option<RecoverySnapshot> {
+    storage::read_recovery(&path)
+}
+
+#[tauri::command]
+fn clear_recovery(path: String) -> Result<(), String> {
+    storage::clear_recovery(&path)
+}
+
+#[tauri::command]
+fn get_ai_settings() -> AiSettings {
+    storage::to_public_settings(&storage::load_stored_settings()).ai
+}
+
+#[tauri::command]
+fn save_ai_settings(settings: AiSettingsInput) -> Result<AiSettings, String> {
+    storage::update_ai_settings(settings)
+}
+
+#[tauri::command]
+fn get_writing_memory() -> String {
+    storage::get_writing_memory()
+}
+
+#[tauri::command]
+fn save_writing_memory(memory: String) -> Result<(), String> {
+    storage::save_writing_memory(&memory)
+}
+
+#[tauri::command]
+async fn learn_writing_memory(sample: String) -> Result<String, String> {
+    ai::learn_writing_memory_from_sample(&sample).await
+}
+
+#[tauri::command]
+async fn start_ai_request(
+    app: AppHandle,
+    registry: State<'_, AiCancelRegistry>,
+    request: AiRequest,
+) -> Result<String, String> {
+    ai::run_ai_request(app, registry.inner().clone(), request).await
+}
+
+#[tauri::command]
+async fn cancel_ai_request(
+    registry: State<'_, AiCancelRegistry>,
+    request_id: String,
+) -> Result<(), String> {
+    registry.cancel(&request_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+fn resolve_path(base_dir: String, target_path: String) -> Option<String> {
+    workspace::resolve_relative_path(&base_dir, &target_path)
+}
+
+#[tauri::command]
+fn open_external(url: String) -> bool {
+    workspace::open_external_url(&url)
+}
+
+#[tauri::command]
+fn show_in_folder(file_path: String) {
+    workspace::show_path_in_folder(&file_path);
+}
+
+#[tauri::command]
+fn rename_file(old_path: String, new_name: String) -> Result<String, String> {
+    let old = Path::new(&old_path);
+    let parent = old.parent().ok_or("无效路径")?;
+    let new_path = parent.join(new_name);
+    fs::rename(old, &new_path).map_err(|e| e.to_string())?;
+    Ok(new_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn trash_file(file_path: String) -> Result<bool, String> {
+    trash::delete(file_path).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn create_file(directory_path: String, file_name: String) -> Result<String, String> {
+    let target = Path::new(&directory_path).join(file_name);
+    if target.exists() {
+        return Err("文件已存在".to_string());
+    }
+    fs::write(&target, "").map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn create_folder(directory_path: String, folder_name: String) -> Result<String, String> {
+    let target = Path::new(&directory_path).join(folder_name);
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_settings() -> AppSettings {
+    storage::to_public_settings(&storage::load_stored_settings())
+}
+
+#[tauri::command]
+fn update_settings(settings: Value) -> Result<AppSettings, String> {
+    let mut stored = storage::load_stored_settings();
+    if let Some(runners_val) = settings.get("runners") {
+        if let Ok(runners) = serde_json::from_value(runners_val.clone()) {
+            stored.runners = runners;
+        }
+    }
+    if let Some(ai_val) = settings.get("ai") {
+        if let Ok(ai_input) = serde_json::from_value::<AiSettingsInput>(ai_val.clone()) {
+            stored.ai.base_url = ai_input.base_url;
+            stored.ai.model = ai_input.model;
+            if let Some(k) = ai_input.api_key {
+                if !k.trim().is_empty() {
+                    stored.ai.api_key = k;
+                }
+            }
+        }
+    }
+    storage::save_stored_settings(&stored)?;
+    Ok(storage::to_public_settings(&stored))
+}
+
+#[tauri::command]
+fn set_theme(window: WebviewWindow, theme: String) -> Result<(), String> {
+    let t = if theme == "dark" {
+        Some(tauri::Theme::Dark)
+    } else {
+        Some(tauri::Theme::Light)
+    };
+    window.set_theme(t).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_active_document_theme(_theme_id: String) -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_document_theme(app: AppHandle) -> Result<Option<ImportedDocumentTheme>, String> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .add_filter("CSS 主题", &["css"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let imported = storage::import_theme_from_file(&path)?;
+    Ok(Some(imported))
+}
+
+#[tauri::command]
+fn list_document_themes() -> Vec<DocumentThemeSummary> {
+    storage::list_imported_themes()
+}
+
+#[tauri::command]
+fn read_document_theme(id: String) -> Option<String> {
+    storage::read_imported_theme(&id)
+}
+
+#[tauri::command]
+fn detect_environments(_force_refresh: Option<bool>) -> HashMap<String, EnvStatus> {
+    runner::detect_all_environments()
+}
+
+#[tauri::command]
+async fn execute_code(
+    registry: State<'_, RunnerCancelRegistry>,
+    request: ExecutionRequest,
+) -> Result<ExecutionResult, String> {
+    Ok(runner::execute_code_snippet(registry.inner().clone(), request).await)
+}
+
+#[tauri::command]
+async fn cancel_execution(
+    registry: State<'_, RunnerCancelRegistry>,
+    execution_id: String,
+) -> Result<bool, String> {
+    Ok(registry.cancel(&execution_id).await)
+}
+
+#[tauri::command]
+fn check_for_updates() -> UpdateState {
+    UpdateState {
+        status: "unsupported".to_string(),
+        version: None,
+        percent: None,
+        error: Some("当前轻量版请前往 GitHub Releases 检查更新".to_string()),
+    }
+}
+
+#[tauri::command]
+fn install_update() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+fn get_update_state() -> UpdateState {
+    UpdateState {
+        status: "idle".to_string(),
+        version: None,
+        percent: None,
+        error: None,
+    }
+}
+
+#[tauri::command]
+fn log_to_file(level: String, message: String, meta: Option<Value>) {
+    storage::append_log(&level, &message, meta);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AiCancelRegistry::default())
+        .manage(RunnerCancelRegistry::default())
+        .setup(|app| {
+            let menu = menu::build_app_menu(app.handle())?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|app_handle, event| {
+                menu::handle_menu_event(app_handle, event.id().as_ref());
+            });
+
+            // Open file passed via CLI / file association on launch
+            if let Some(arg) = std::env::args().skip(1).find(|a| {
+                !a.starts_with('-') && workspace::is_markdown_path(Path::new(a))
+            }) {
+                let path = std::path::PathBuf::from(&arg);
+                if let Ok(content) = fs::read_to_string(&path) {
+                    let app_handle = app.handle().clone();
+                    let path_str = path.to_string_lossy().to_string();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.emit(
+                                "document-opened",
+                                OpenedDocument {
+                                    path: path_str,
+                                    content,
+                                },
+                            );
+                        }
+                    });
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            choose_workspace,
+            open_markdown_dialog,
+            open_markdown_path,
+            list_workspace,
+            search_workspace,
+            open_default_apps_settings,
+            read_markdown,
+            write_markdown,
+            list_document_versions,
+            read_document_version,
+            save_markdown_as,
+            copy_asset,
+            export_html,
+            export_pdf,
+            export_docx,
+            print_document,
+            write_recovery,
+            read_recovery,
+            clear_recovery,
+            get_ai_settings,
+            save_ai_settings,
+            get_writing_memory,
+            save_writing_memory,
+            learn_writing_memory,
+            start_ai_request,
+            cancel_ai_request,
+            resolve_path,
+            open_external,
+            show_in_folder,
+            rename_file,
+            trash_file,
+            create_file,
+            create_folder,
+            get_settings,
+            update_settings,
+            set_theme,
+            set_active_document_theme,
+            import_document_theme,
+            list_document_themes,
+            read_document_theme,
+            detect_environments,
+            execute_code,
+            cancel_execution,
+            check_for_updates,
+            install_update,
+            get_update_state,
+            log_to_file,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

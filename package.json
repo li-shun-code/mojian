@@ -1,6 +1,6 @@
 {
   "name": "mojian",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Mojian: an AI-assisted Markdown writing studio for Windows and macOS.",
   "main": "./out/main/index.js",
   "author": "Mojian",
@@ -20,11 +20,15 @@
     "dist:win:publish": "npm run build && electron-builder --win --publish always",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
     "dist:mac:publish": "npm run build && electron-builder --mac --publish always",
-    "dist:all": "npm run build && electron-builder -mw --publish never"
+    "dist:all": "npm run build && electron-builder -mw --publish never",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language-data": "^6.5.2",
+    "@tauri-apps/api": "~2.12.0",
     "@tiptap/core": "3.30.5",
     "@tiptap/extension-code-block-lowlight": "3.30.5",
     "@tiptap/extension-highlight": "3.30.5",
@@ -59,6 +63,7 @@
     "@electron-toolkit/tsconfig": "^1.0.1",
     "@eslint/js": "^9.17.0",
     "@playwright/test": "^1.49.1",
+    "@tauri-apps/cli": "~2.12.0",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mojian",
+  "version": "0.10.0",
+  "identifier": "com.markdowndesk.app",
+  "build": {
+    "beforeDevCommand": "npx vite --config vite.tauri.config.ts",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npx vite build --config vite.tauri.config.ts",
+    "frontendDist": "../out/tauri-renderer"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Mojian",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 820,
+        "minHeight": 580,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown", "mdown", "mkdn", "mkd"],
+        "name": "Mojian.Markdown",
+        "description": "Markdown Document",
+        "role": "Editor"
+      }
+    ]
+  }
+}

@@ -9,3 +9,5 @@ logs/
 .video_agent/
 .workbuddy/
 electron.vite.config.*.mjs
+src-tauri/target/
+src-tauri/gen/

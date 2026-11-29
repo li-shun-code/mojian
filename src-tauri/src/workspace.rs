@@ -1,0 +1,223 @@
+use crate::types::{FileNode, TextSearchOptions, WorkspaceSearchResponse, WorkspaceSearchResult};
+use regex::{Regex, RegexBuilder};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "mkd"];
+const SKIP_DIRS: &[&str] = &["node_modules", ".git", "target", "dist", "out", ".next"];
+const MAX_SEARCH_RESULTS: usize = 300;
+
+pub fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| MARKDOWN_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+pub fn list_workspace_tree(root: &Path) -> Vec<FileNode> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if path.is_dir() {
+            let children = list_workspace_tree(&path);
+            dirs.push(FileNode {
+                name,
+                path: path.to_string_lossy().to_string(),
+                kind: "directory".to_string(),
+                children: Some(children),
+            });
+        } else if is_markdown_path(&path) {
+            files.push(FileNode {
+                name,
+                path: path.to_string_lossy().to_string(),
+                kind: "file".to_string(),
+                children: None,
+            });
+        }
+    }
+
+    dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dirs.extend(files);
+    dirs
+}
+
+fn build_search_regex(query: &str, options: &TextSearchOptions) -> Result<Regex, String> {
+    let mut pattern = if options.use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if options.whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if is_markdown_path(&path) {
+            out.push(path);
+        }
+    }
+}
+
+pub fn search_workspace_files(
+    root: &Path,
+    query: &str,
+    options: &TextSearchOptions,
+) -> Result<WorkspaceSearchResponse, String> {
+    if query.trim().is_empty() {
+        return Ok(WorkspaceSearchResponse {
+            results: Vec::new(),
+            total: 0,
+            truncated: false,
+        });
+    }
+
+    let regex = build_search_regex(query, options)?;
+    let mut files = Vec::new();
+    collect_markdown_files(root, &mut files);
+    files.sort();
+
+    let mut results = Vec::new();
+    let mut truncated = false;
+
+    for file_path in files {
+        let Ok(content) = fs::read_to_string(&file_path) else {
+            continue;
+        };
+        let relative = file_path
+            .strip_prefix(root)
+            .unwrap_or(&file_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        for (line_idx, line) in content.lines().enumerate() {
+            for mat in regex.find_iter(line) {
+                if results.len() >= MAX_SEARCH_RESULTS {
+                    truncated = true;
+                    return Ok(WorkspaceSearchResponse {
+                        total: results.len(),
+                        results,
+                        truncated,
+                    });
+                }
+                let match_text = mat.as_str().to_string();
+                let column = line[..mat.start()].chars().count() + 1;
+                let char_start = line[..mat.start()].chars().count();
+                let chars: Vec<char> = line.chars().collect();
+                let excerpt_start = char_start.saturating_sub(28);
+                let excerpt_end = (char_start + match_text.chars().count() + 44).min(chars.len());
+                let excerpt: String = chars[excerpt_start..excerpt_end].iter().collect();
+                let match_start = char_start - excerpt_start;
+
+                results.push(WorkspaceSearchResult {
+                    path: file_path.to_string_lossy().to_string(),
+                    relative_path: relative.clone(),
+                    line: line_idx + 1,
+                    column,
+                    excerpt,
+                    match_start,
+                    match_text,
+                });
+            }
+        }
+    }
+
+    Ok(WorkspaceSearchResponse {
+        total: results.len(),
+        results,
+        truncated,
+    })
+}
+
+pub fn resolve_relative_path(base_dir: &str, target: &str) -> Option<String> {
+    let base = PathBuf::from(base_dir);
+    let candidate = if Path::new(target).is_absolute() {
+        PathBuf::from(target)
+    } else {
+        base.join(target)
+    };
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    Some(canonical.to_string_lossy().to_string())
+}
+
+pub fn copy_asset_to_workspace(source_path: &str, workspace_root: &str) -> Result<String, String> {
+    let source = Path::new(source_path);
+    let assets_dir = Path::new(workspace_root).join("assets");
+    fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
+    let file_name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("asset.png");
+    let mut dest = assets_dir.join(file_name);
+    if dest.exists() {
+        let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
+        let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("png");
+        let ts = crate::storage::now_millis();
+        dest = assets_dir.join(format!("{stem}-{ts}.{ext}"));
+    }
+    fs::copy(source, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+pub fn open_external_url(url: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(url).spawn().is_ok()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(url).spawn().is_ok()
+    }
+}
+
+pub fn show_path_in_folder(file_path: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("explorer")
+            .args(["/select,", file_path])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").args(["-R", file_path]).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = Path::new(file_path).parent() {
+            let _ = Command::new("xdg-open").arg(parent).spawn();
+        }
+    }
+}

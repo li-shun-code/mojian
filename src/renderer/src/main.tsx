@@ -2,6 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { installTauriDesktopBridge } from './tauri-bridge'
+
+installTauriDesktopBridge()
 
 const reportLog = (level: 'info' | 'warn' | 'error', message: string, meta?: unknown): void => {
   void window.desktop?.logToFile?.(level, message, meta).catch(() => undefined)
