@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type WheelEvent } from 'react'
-import { AlertTriangle, ChevronLeft, Code2, FolderOpen, History, PanelLeft, Search, Settings, Sparkles, X } from 'lucide-react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type WheelEvent } from 'react'
+import { AlertTriangle, AlignCenter, ChevronLeft, Code2, Focus, FolderOpen, History, PanelLeft, Search, Settings, Sparkles, X } from 'lucide-react'
 import type { AiOperation, FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
 import { FileTree } from '@renderer/components/FileTree'
 import { IconButton } from '@renderer/components/IconButton'
@@ -40,6 +40,21 @@ function normalizeDocumentPath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
+const DEFAULT_SIDEBAR_WIDTH = 280
+const MIN_SIDEBAR_WIDTH = 220
+const MAX_SIDEBAR_WIDTH = 480
+const DEFAULT_AI_PANEL_WIDTH = 380
+const MIN_AI_PANEL_WIDTH = 300
+const MAX_AI_PANEL_WIDTH = 560
+
+function readStoredPanelWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key))
+    if (Number.isFinite(raw) && raw >= min && raw <= max) return Math.round(raw)
+  } catch { /* ignore */ }
+  return fallback
+}
+
 export function App() {
   const editorRef = useRef<EditorCommands>(null)
   const [initialTabId] = useState(() => crypto.randomUUID())
@@ -69,6 +84,9 @@ export function App() {
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('outline')
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem('markdown-desk-sidebar') !== 'closed')
   const [aiOpen, setAiOpen] = useState(() => localStorage.getItem('markdown-desk-ai-panel') === 'open')
+  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredPanelWidth('markdown-desk-sidebar-width', DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH))
+  const [aiPanelWidth, setAiPanelWidth] = useState(() => readStoredPanelWidth('markdown-desk-ai-width', DEFAULT_AI_PANEL_WIDTH, MIN_AI_PANEL_WIDTH, MAX_AI_PANEL_WIDTH))
+  const [resizingPanel, setResizingPanel] = useState<'sidebar' | 'ai' | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   const [typewriterMode, setTypewriterMode] = useState(() => localStorage.getItem('markdown-desk-typewriter') === 'on')
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('markdown-desk-theme') as Theme | null) ?? 'light')
@@ -1065,12 +1083,48 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [activePath, dirty, enqueueDocumentWrite, externalChangeBanner, markdown, mode, showNotice, workspaceRoot])
 
+  const startPanelResize = useCallback((panel: 'sidebar' | 'ai', event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = panel === 'sidebar' ? sidebarWidth : aiPanelWidth
+    setResizingPanel(panel)
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const delta = moveEvent.clientX - startX
+      if (panel === 'sidebar') {
+        const nextWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(startWidth + delta)))
+        setSidebarWidth(nextWidth)
+      } else {
+        const nextWidth = Math.max(MIN_AI_PANEL_WIDTH, Math.min(MAX_AI_PANEL_WIDTH, Math.round(startWidth - delta)))
+        setAiPanelWidth(nextWidth)
+      }
+    }
+
+    const onMouseUp = () => {
+      setResizingPanel(null)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+  }, [aiPanelWidth, sidebarWidth])
+
+  useEffect(() => {
+    try { localStorage.setItem('markdown-desk-sidebar-width', String(sidebarWidth)) } catch { /* ignore */ }
+  }, [sidebarWidth])
+
+  useEffect(() => {
+    try { localStorage.setItem('markdown-desk-ai-width', String(aiPanelWidth)) } catch { /* ignore */ }
+  }, [aiPanelWidth])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       const key = event.key.toLowerCase()
       const isTextField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
 
+      if (event.key === 'Escape' && shortcutsOpen) { event.preventDefault(); setShortcutsOpen(false); return }
       if (event.key === 'F8') { event.preventDefault(); setFocusMode((current) => !current); return }
       if (event.key === 'F9') { event.preventDefault(); setTypewriterMode((current) => !current); return }
       if (event.key === 'F3' && searchQuery) { event.preventDefault(); handleFind(event.shiftKey); return }
@@ -1122,12 +1176,22 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleFind, handleOpenSettings, insertLink, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, searchQuery, toggleMode, toggleSidebar])
+  }, [handleFind, handleOpenSettings, insertLink, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
+
+  const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
 
   return (
-    <div className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}`} data-document-theme={documentThemeId} style={{ '--editor-zoom': zoom } as CSSProperties}>
+    <div
+      className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}`}
+      data-document-theme={documentThemeId}
+      style={{
+        '--editor-zoom': zoom,
+        '--sidebar-width': `${sidebarWidth}px`,
+        '--ai-panel-width': `${aiPanelWidth}px`,
+      } as CSSProperties}
+    >
       <style data-document-theme="active">{scopeDocumentThemeCss(documentThemeCss)}</style>
-      <div className="workspace-layout">
+      <div className={`workspace-layout${resizingPanel ? ' is-resizing' : ''}`}>
         {sidebarOpen && (
           <aside className="sidebar" aria-label="文档导航">
             <div className="sidebar-tabs" role="tablist" aria-label="文档导航模式">
@@ -1267,6 +1331,17 @@ export function App() {
             </div>
           </aside>
         )}
+        {sidebarOpen && (
+          <div
+            className={`panel-resizer is-sidebar-resizer${resizingPanel === 'sidebar' ? ' is-dragging' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整侧栏宽度"
+            title="拖拽调整侧栏宽度（双击恢复默认）"
+            onMouseDown={(event) => startPanelResize('sidebar', event)}
+            onDoubleClick={() => setSidebarWidth(DEFAULT_SIDEBAR_WIDTH)}
+          />
+        )}
 
         <section className="editor-pane" aria-label="Markdown 编辑器">
           {recoveryBanner && (
@@ -1293,7 +1368,14 @@ export function App() {
               </div>
             </div>
           )}
-          <div className="document-tabs" role="tablist" aria-label="打开的文档">
+          <div
+            className="document-tabs"
+            role="tablist"
+            aria-label="打开的文档"
+            onDoubleClick={(event) => {
+              if (event.target === event.currentTarget) newDocument()
+            }}
+          >
             {documentTabs.map((tab, index) => {
               const unnamedIndex = documentTabs.slice(0, index + 1).filter((item) => !item.path && item.markdown !== WELCOME_DOCUMENT_MARKDOWN).length
               const title = tab.path
@@ -1306,6 +1388,12 @@ export function App() {
                 <div
                   className={`document-tab${tab.id === activeTabId ? ' is-active' : ''}`}
                   key={tab.id}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault()
+                      void closeDocumentTab(tab.id)
+                    }
+                  }}
                   onContextMenu={(event) => {
                     event.preventDefault()
                     setTabContextMenu({ x: event.clientX, y: event.clientY, tabId: tab.id })
@@ -1374,21 +1462,53 @@ export function App() {
               <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
               <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
               <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
+              <span className="status-divider" aria-hidden="true" />
+              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
+              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
+              <span className="status-divider" aria-hidden="true" />
               <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
               <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
             </div>
             <span className="status-spacer" />
             <div className="status-info">
-              <span>{stats.characters.toLocaleString()} 字符</span>
-              <span>{stats.words.toLocaleString()} 词</span>
+              <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.characters.toLocaleString()} 字符</span>
+              <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.words.toLocaleString()} 词</span>
               <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
-              <span>{mode === 'source' ? 'Markdown 源码' : '所见即所得'}</span>
+              {Math.round(zoom * 100) !== 100 && (
+                <button
+                  type="button"
+                  className="status-pill-btn is-accent"
+                  title="点击恢复 100% 缩放"
+                  onClick={() => setZoom(1)}
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+              )}
+              <button
+                type="button"
+                className="status-pill-btn"
+                title="点击切换编辑模式 (Ctrl+/)"
+                onClick={toggleMode}
+              >
+                {mode === 'source' ? 'Markdown 源码' : '所见即所得'}
+              </button>
               {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
               <span>UTF-8</span>
             </div>
           </footer>
         </section>
 
+        {aiOpen && (
+          <div
+            className={`panel-resizer is-ai-resizer${resizingPanel === 'ai' ? ' is-dragging' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整 AI 面板宽度"
+            title="拖拽调整 AI 面板宽度（双击恢复默认）"
+            onMouseDown={(event) => startPanelResize('ai', event)}
+            onDoubleClick={() => setAiPanelWidth(DEFAULT_AI_PANEL_WIDTH)}
+          />
+        )}
         {aiOpen && (
           <AiPanel
             editorRef={editorRef}

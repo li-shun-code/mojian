@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, ListTree } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ListTree } from 'lucide-react'
 import type { OutlineItem } from '@renderer/utils/markdown'
 
 type OutlineProps = {
@@ -28,19 +28,39 @@ function buildTree(items: OutlineItem[]): OutlineNode[] {
   return roots
 }
 
+function collectExpandableIds(nodes: OutlineNode[], ids: string[] = []): string[] {
+  for (const node of nodes) {
+    if (node.children.length > 0) {
+      ids.push(node.item.id)
+      collectExpandableIds(node.children, ids)
+    }
+  }
+  return ids
+}
+
+function findActiveHeadingId(items: OutlineItem[], activeLine: number): string | null {
+  let activeId: string | null = null
+  for (const item of items) {
+    if (item.line <= activeLine) activeId = item.id
+    else break
+  }
+  return activeId
+}
+
 type OutlineNodeRowProps = {
   node: OutlineNode
   depth: number
-  activeLine: number
+  activeHeadingId: string | null
   expandedIds: Set<string>
   onToggle: (id: string) => void
   onSelect: (item: OutlineItem) => void
 }
 
-function OutlineNodeRow({ node, depth, activeLine, expandedIds, onToggle, onSelect }: OutlineNodeRowProps) {
+function OutlineNodeRow({ node, depth, activeHeadingId, expandedIds, onToggle, onSelect }: OutlineNodeRowProps) {
   const { item, children } = node
   const hasChildren = children.length > 0
   const expanded = hasChildren && expandedIds.has(item.id)
+  const isActive = activeHeadingId === item.id
 
   return (
     <div role="treeitem" aria-expanded={hasChildren ? expanded : undefined}>
@@ -59,7 +79,8 @@ function OutlineNodeRow({ node, depth, activeLine, expandedIds, onToggle, onSele
         )}
         <button
           type="button"
-          className={`outline-row${activeLine === item.line ? ' is-active' : ''}`}
+          className={`outline-row${item.level === 1 ? ' is-level-1' : ''}${isActive ? ' is-active' : ''}`}
+          aria-current={isActive ? 'location' : undefined}
           onClick={() => onSelect(item)}
           title={`跳转到第 ${item.line} 行`}
         >
@@ -73,7 +94,7 @@ function OutlineNodeRow({ node, depth, activeLine, expandedIds, onToggle, onSele
               key={child.item.id}
               node={child}
               depth={depth + 1}
-              activeLine={activeLine}
+              activeHeadingId={activeHeadingId}
               expandedIds={expandedIds}
               onToggle={onToggle}
               onSelect={onSelect}
@@ -87,7 +108,11 @@ function OutlineNodeRow({ node, depth, activeLine, expandedIds, onToggle, onSele
 
 function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
   const tree = useMemo(() => buildTree(items), [items])
+  const expandableIds = useMemo(() => collectExpandableIds(tree), [tree])
+  const activeHeadingId = useMemo(() => findActiveHeadingId(items, activeLine), [items, activeLine])
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set<string>())
+
+  const allExpanded = expandableIds.length > 0 && expandableIds.every((id) => expandedIds.has(id))
 
   const toggle = (id: string) => {
     setExpandedIds((prev) => {
@@ -96,6 +121,10 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
       else next.add(id)
       return next
     })
+  }
+
+  const toggleAll = () => {
+    setExpandedIds(allExpanded ? new Set<string>() : new Set<string>(expandableIds))
   }
 
   if (items.length === 0) {
@@ -108,19 +137,35 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
   }
 
   return (
-    <div className="outline-list" role="tree" aria-label="文档大纲">
-      {tree.map((node) => (
-        <OutlineNodeRow
-          key={node.item.id}
-          node={node}
-          depth={0}
-          activeLine={activeLine}
-          expandedIds={expandedIds}
-          onToggle={toggle}
-          onSelect={onSelect}
-        />
-      ))}
-    </div>
+    <>
+      <div className="outline-toolbar">
+        <span className="outline-toolbar-count">{items.length} 个标题</span>
+        {expandableIds.length > 0 && (
+          <button
+            type="button"
+            className="outline-toolbar-btn"
+            onClick={toggleAll}
+            title={allExpanded ? '收起全部大纲' : '展开全部大纲'}
+          >
+            {allExpanded ? <ChevronsDownUp size={13} aria-hidden="true" /> : <ChevronsUpDown size={13} aria-hidden="true" />}
+            <span>{allExpanded ? '收起全部' : '展开全部'}</span>
+          </button>
+        )}
+      </div>
+      <div className="outline-list" role="tree" aria-label="文档大纲">
+        {tree.map((node) => (
+          <OutlineNodeRow
+            key={node.item.id}
+            node={node}
+            depth={0}
+            activeHeadingId={activeHeadingId}
+            expandedIds={expandedIds}
+            onToggle={toggle}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>
+    </>
   )
 }
 

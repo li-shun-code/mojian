@@ -1,6 +1,6 @@
 {
   "name": "mojian",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Mojian: an AI-assisted Markdown writing studio for Windows and macOS.",
   "main": "./out/main/index.js",
   "author": "Mojian",
