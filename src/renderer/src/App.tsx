@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type WheelEvent } from 'react'
-import { AlertTriangle, AlignCenter, ChevronLeft, Code2, Focus, FolderOpen, History, PanelLeft, Search, Settings, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, AlignCenter, ChevronLeft, Code2, Columns2, FileText, Focus, FolderOpen, History, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, X } from 'lucide-react'
 import type { AiOperation, FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
 import { FileTree } from '@renderer/components/FileTree'
 import { IconButton } from '@renderer/components/IconButton'
@@ -88,6 +88,12 @@ export function App() {
   const [aiPanelWidth, setAiPanelWidth] = useState(() => readStoredPanelWidth('markdown-desk-ai-width', DEFAULT_AI_PANEL_WIDTH, MIN_AI_PANEL_WIDTH, MAX_AI_PANEL_WIDTH))
   const [resizingPanel, setResizingPanel] = useState<'sidebar' | 'ai' | null>(null)
   const [focusMode, setFocusMode] = useState(false)
+  const [wideEditor, setWideEditor] = useState(() => localStorage.getItem('markdown-desk-wide-editor') === 'on')
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
+  const [quickOpenQuery, setQuickOpenQuery] = useState('')
+  const [linkPromptOpen, setLinkPromptOpen] = useState(false)
+  const [linkPromptUrl, setLinkPromptUrl] = useState('https://')
+  const [appMenuPos, setAppMenuPos] = useState<{ x: number; y: number } | null>(null)
   const [typewriterMode, setTypewriterMode] = useState(() => localStorage.getItem('markdown-desk-typewriter') === 'on')
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('markdown-desk-theme') as Theme | null) ?? 'light')
   const [documentThemeId, setDocumentThemeId] = useState(() => normalizeDocumentThemeId(localStorage.getItem('markdown-desk-document-theme') ?? DEFAULT_DOCUMENT_THEME_ID))
@@ -234,9 +240,26 @@ export function App() {
 
   const insertLink = useCallback(() => {
     if (mode !== 'wysiwyg') return
-    const url = window.prompt('输入链接地址', 'https://')
-    if (url) editorRef.current?.setLink(url)
+    setLinkPromptUrl('https://')
+    setLinkPromptOpen(true)
   }, [mode])
+
+  const toggleAppTheme = useCallback(() => {
+    setTheme((current) => {
+      const next: Theme = current === 'dark' ? 'light' : 'dark'
+      try { localStorage.setItem('markdown-desk-theme', next) } catch { /* ignore */ }
+      void window.desktop.setTheme(next)
+      return next
+    })
+  }, [])
+
+  const toggleWideEditor = useCallback(() => {
+    setWideEditor((current) => {
+      const next = !current
+      try { localStorage.setItem('markdown-desk-wide-editor', next ? 'on' : 'off') } catch { /* ignore */ }
+      return next
+    })
+  }, [])
 
   const [isPanning, setIsPanning] = useState(false)
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false)
@@ -1125,6 +1148,8 @@ export function App() {
       const isTextField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
 
       if (event.key === 'Escape' && shortcutsOpen) { event.preventDefault(); setShortcutsOpen(false); return }
+      if (event.key === 'Escape' && quickOpenOpen) { event.preventDefault(); setQuickOpenOpen(false); return }
+      if (event.key === 'Escape' && linkPromptOpen) { event.preventDefault(); setLinkPromptOpen(false); return }
       if (event.key === 'F8') { event.preventDefault(); setFocusMode((current) => !current); return }
       if (event.key === 'F9') { event.preventDefault(); setTypewriterMode((current) => !current); return }
       if (event.key === 'F3' && searchQuery) { event.preventDefault(); handleFind(event.shiftKey); return }
@@ -1145,6 +1170,7 @@ export function App() {
       if (key === 'f' && event.shiftKey) { event.preventDefault(); openWorkspaceSearch(); return }
       if (key === '/' && !event.shiftKey) { event.preventDefault(); toggleMode(); return }
       if (key === 'l' && event.shiftKey) { event.preventDefault(); toggleSidebar(); return }
+      if (key === 'p' && event.shiftKey) { event.preventDefault(); setQuickOpenQuery(''); setQuickOpenOpen(true); return }
       if (key === 'p' && !event.shiftKey) { event.preventDefault(); void window.desktop.print(); return }
       if (key === ',' && !event.shiftKey) { event.preventDefault(); handleOpenSettings('runners'); return }
       if (key === '=' || key === '+') { event.preventDefault(); setZoom((current) => Math.min(1.25, current + 0.05)); return }
@@ -1176,13 +1202,66 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleFind, handleOpenSettings, insertLink, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
+  }, [handleFind, handleOpenSettings, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
 
+  const quickOpenItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; sub: string; action: () => void }> = []
+    const seenPaths = new Set<string>()
+    for (const tab of documentTabs) {
+      if (tab.path) seenPaths.add(normalizeDocumentPath(tab.path))
+      const label = tab.path ? tab.path.split(/[\\/]/).pop() ?? tab.path : (tab.markdown === WELCOME_DOCUMENT_MARKDOWN ? '功能介绍' : '未命名文档')
+      items.push({
+        key: `tab:${tab.id}`,
+        label,
+        sub: tab.path || '已打开标签页',
+        action: () => void activateDocumentTab(tab.id),
+      })
+    }
+    const walk = (nodes: FileNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === 'directory' && node.children) walk(node.children)
+        else if (node.kind === 'file' && !seenPaths.has(normalizeDocumentPath(node.path))) {
+          const rel = workspaceRoot ? node.path.replace(workspaceRoot, '').replace(/^[\\/]+/, '') : node.path
+          items.push({
+            key: `file:${node.path}`,
+            label: node.name,
+            sub: rel,
+            action: () => void openDocument(node.path),
+          })
+        }
+      }
+    }
+    walk(fileTree)
+    const q = quickOpenQuery.trim().toLowerCase()
+    if (!q) return items.slice(0, 20)
+    return items.filter((item) => item.label.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)).slice(0, 20)
+  }, [activateDocumentTab, documentTabs, fileTree, openDocument, quickOpenQuery, workspaceRoot])
+
+  const appMenuItems = useMemo<ContextMenuItem[]>(() => [
+    { id: 'menu-new', label: '新建文档', shortcut: 'Ctrl+N', onClick: () => newDocument() },
+    { id: 'menu-open-file', label: '打开文件…', shortcut: 'Ctrl+O', onClick: () => void window.desktop.openMarkdownDialog() },
+    { id: 'menu-open-ws', label: '打开工作区…', shortcut: 'Ctrl+Shift+O', onClick: () => void openWorkspace() },
+    { id: 'menu-quick-open', label: '快速跳转文档…', shortcut: 'Ctrl+Shift+P', onClick: () => { setQuickOpenQuery(''); setQuickOpenOpen(true) } },
+    { type: 'separator' },
+    { id: 'menu-save', label: '保存', shortcut: 'Ctrl+S', onClick: () => void saveDocument() },
+    { id: 'menu-save-as', label: '另存为…', shortcut: 'Ctrl+Shift+S', onClick: () => void saveAs() },
+    { type: 'separator' },
+    { id: 'menu-exp-html', label: '导出 HTML…', onClick: () => void exportDocument('html') },
+    { id: 'menu-exp-pdf', label: '导出 PDF…', onClick: () => void exportDocument('pdf') },
+    { id: 'menu-exp-docx', label: '导出 Word (.docx)…', onClick: () => void exportDocument('docx') },
+    { id: 'menu-print', label: '打印…', shortcut: 'Ctrl+P', onClick: () => void window.desktop.print() },
+    { type: 'separator' },
+    { id: 'menu-themes', label: '文档主题设置…', onClick: () => handleOpenSettings('themes') },
+    { id: 'menu-settings', label: '首选项与设置…', shortcut: 'Ctrl+,', onClick: () => handleOpenSettings('runners') },
+    { id: 'menu-shortcuts', label: '快捷键参考', onClick: () => setShortcutsOpen(true) },
+    { id: 'menu-welcome', label: '功能全景指南', onClick: () => openWelcomeDocument() },
+  ], [exportDocument, handleOpenSettings, newDocument, openWelcomeDocument, openWorkspace, saveAs, saveDocument])
+
   return (
     <div
-      className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}`}
+      className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}${wideEditor ? ' is-wide-editor' : ''}`}
       data-document-theme={documentThemeId}
       style={{
         '--editor-zoom': zoom,
@@ -1216,6 +1295,7 @@ export function App() {
                       })}
                       onSelect={(path) => void openDocument(path)}
                       onRefresh={() => { if (workspaceRoot) void refreshTree(workspaceRoot) }}
+                      onChangeWorkspace={() => void openWorkspace()}
                       onNotice={showNotice}
                       onOpenFile={(newPath) => void openDocument(newPath)}
                       onRenameFile={(oldPath, newPath) => {
@@ -1370,6 +1450,18 @@ export function App() {
           )}
           <div className="document-tabs-bar">
             <div className="document-tabs-leading">
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="主菜单"
+                title="文件与功能菜单"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setAppMenuPos((cur) => (cur ? null : { x: rect.left, y: rect.bottom + 4 }))
+                }}
+              >
+                <Menu size={16} strokeWidth={1.8} aria-hidden="true" />
+              </button>
               <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
             </div>
             <div
@@ -1434,7 +1526,9 @@ export function App() {
               <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
               <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
               <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
+              <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
               <span className="toolbar-divider" aria-hidden="true" />
+              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
               <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
               <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
               <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
@@ -1817,6 +1911,90 @@ export function App() {
           onClose={() => setRunnerDialog(null)}
           onNotice={showNotice}
         />
+      )}
+
+      {appMenuPos && (
+        <ContextMenu
+          x={appMenuPos.x}
+          y={appMenuPos.y}
+          items={appMenuItems}
+          ariaLabel="主菜单"
+          onClose={() => setAppMenuPos(null)}
+        />
+      )}
+
+      {quickOpenOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setQuickOpenOpen(false)}>
+          <section className="quick-open-dialog" role="dialog" aria-modal="true" aria-label="快速跳转文档" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="quick-open-input-row">
+              <Search size={15} aria-hidden="true" />
+              <input
+                autoFocus
+                type="search"
+                value={quickOpenQuery}
+                placeholder="输入文件名或路径快速打开… (Ctrl+Shift+P)"
+                onChange={(e) => setQuickOpenQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && quickOpenItems.length > 0) {
+                    e.preventDefault()
+                    quickOpenItems[0].action()
+                    setQuickOpenOpen(false)
+                  }
+                }}
+              />
+            </div>
+            <div className="quick-open-list">
+              {quickOpenItems.length > 0 ? quickOpenItems.map((item) => (
+                <button
+                  type="button"
+                  key={item.key}
+                  className="quick-open-item"
+                  onClick={() => {
+                    item.action()
+                    setQuickOpenOpen(false)
+                  }}
+                >
+                  <FileText size={14} aria-hidden="true" />
+                  <strong>{item.label}</strong>
+                  <span>{item.sub}</span>
+                </button>
+              )) : (
+                <div className="quick-open-empty">未找到匹配的文档</div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {linkPromptOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setLinkPromptOpen(false)}>
+          <form
+            className="link-prompt-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="插入链接"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const trimmed = linkPromptUrl.trim()
+              if (trimmed) editorRef.current?.setLink(trimmed)
+              setLinkPromptOpen(false)
+            }}
+          >
+            <h3>插入链接</h3>
+            <input
+              autoFocus
+              type="url"
+              value={linkPromptUrl}
+              placeholder="https://example.com"
+              onChange={(e) => setLinkPromptUrl(e.target.value)}
+            />
+            <div className="link-prompt-actions">
+              <button type="button" className="settings-modal-btn" onClick={() => setLinkPromptOpen(false)}>取消</button>
+              <button type="submit" className="settings-modal-btn is-primary">确定</button>
+            </div>
+          </form>
+        </div>
       )}
 
       {notice && <div className="notice" role="status" aria-live="polite">{notice}</div>}

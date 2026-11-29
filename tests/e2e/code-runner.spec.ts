@@ -35,7 +35,7 @@ test('renders code blocks with language badges, runs code, and opens settings mo
 
     // 2. Verify default light background styling
     const preElements = page.locator('.tiptap-editor pre')
-    await expect(preElements.first()).toHaveCSS('background-color', 'rgb(246, 248, 250)')
+    await expect(preElements.first()).toHaveCSS('background-color', 'rgb(248, 250, 252)')
 
     // 3. Click the run button on the JavaScript code block — opens the code runner dialog
     const runButtons = page.locator('.code-run-btn')

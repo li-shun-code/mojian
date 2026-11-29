@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mojian",
-  "version": "0.10.1",
-  "identifier": "com.markdowndesk.app",
+  "version": "0.10.2",
+  "identifier": "com.mojian.studio",
   "build": {
     "beforeDevCommand": "npx vite --config vite.tauri.config.ts",
     "devUrl": "http://localhost:5173",
@@ -29,7 +29,10 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "icons/icon.png",
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico"
     ],
     "fileAssociations": [

@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -24,11 +24,16 @@ export type FileTreeProps = {
   onToggle: (path: string) => void
   onSelect: (path: string) => void
   onRefresh?: () => void
+  onChangeWorkspace?: () => void
   onNotice?: (message: string) => void
   onOpenFile?: (path: string) => void
   onDeleteFile?: (path: string) => void
   onRenameFile?: (oldPath: string, newPath: string) => void
 }
+
+type InlineAction =
+  | { kind: 'create-file' | 'create-folder'; parentDir: string; depth: number; value: string }
+  | { kind: 'rename'; targetPath: string; value: string }
 
 function FileTreeImpl({
   nodes,
@@ -38,18 +43,82 @@ function FileTreeImpl({
   onToggle,
   onSelect,
   onRefresh,
+  onChangeWorkspace,
   onNotice,
   onOpenFile,
   onDeleteFile,
   onRenameFile,
 }: FileTreeProps) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
+  const [inlineAction, setInlineAction] = useState<InlineAction | null>(null)
+  const inlineInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!inlineAction) return
+    const frame = window.requestAnimationFrame(() => {
+      const input = inlineInputRef.current
+      if (!input) return
+      input.focus()
+      const dotIndex = inlineAction.kind === 'rename' ? input.value.lastIndexOf('.') : -1
+      if (dotIndex > 0) input.setSelectionRange(0, dotIndex)
+      else input.select()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [inlineAction])
+
+  const startCreate = useCallback((kind: 'create-file' | 'create-folder', parentDir: string, depth: number) => {
+    if (parentDir !== workspaceRoot && !expandedPaths.has(parentDir)) {
+      onToggle(parentDir)
+    }
+    setInlineAction({
+      kind,
+      parentDir,
+      depth,
+      value: kind === 'create-file' ? '新文档.md' : '新建文件夹',
+    })
+  }, [expandedPaths, onToggle, workspaceRoot])
+
+  const submitInlineAction = useCallback(async () => {
+    if (!inlineAction) return
+    const trimmed = inlineAction.value.trim()
+    const current = inlineAction
+    setInlineAction(null)
+    if (!trimmed) return
+
+    try {
+      if (current.kind === 'create-file') {
+        const finalName = /\.(md|markdown|mdown|mkdn|mkd)$/i.test(trimmed) ? trimmed : `${trimmed}.md`
+        const created = await window.desktop.createFile(current.parentDir, finalName)
+        onRefresh?.()
+        onOpenFile?.(created)
+        onNotice?.(`已创建文档：${finalName}`)
+      } else if (current.kind === 'create-folder') {
+        await window.desktop.createFolder(current.parentDir, trimmed)
+        onRefresh?.()
+        onNotice?.(`已创建文件夹：${trimmed}`)
+      } else {
+        const renamed = await window.desktop.renameFile(current.targetPath, trimmed)
+        onRenameFile?.(current.targetPath, renamed)
+        onNotice?.(`已重命名为：${trimmed}`)
+      }
+    } catch (err) {
+      onNotice?.(err instanceof Error ? err.message : '操作失败')
+    }
+  }, [inlineAction, onNotice, onOpenFile, onRefresh, onRenameFile])
+
+  const handleInlineKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void submitInlineAction()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setInlineAction(null)
+    }
+  }, [submitInlineAction])
 
   const handleContainerContextMenu = useCallback((event: MouseEvent) => {
-    // If target is inside a tree-row button, the node context menu handles it
     if ((event.target as HTMLElement).closest('.tree-row')) return
     event.preventDefault()
-
     if (!workspaceRoot) return
 
     const items: ContextMenuItem[] = [
@@ -57,32 +126,13 @@ function FileTreeImpl({
         id: 'new-file-root',
         label: '新建 Markdown 文档',
         icon: <FilePlus size={14} />,
-        onClick: async () => {
-          const name = window.prompt('请输入新建 Markdown 文件名：', '新文档.md')
-          if (!name?.trim()) return
-          try {
-            const created = await window.desktop.createFile(workspaceRoot, name.trim())
-            onOpenFile?.(created)
-            onNotice?.(`已创建文档：${name.trim()}`)
-          } catch (err) {
-            onNotice?.(err instanceof Error ? err.message : '创建文档失败')
-          }
-        },
+        onClick: () => startCreate('create-file', workspaceRoot, 0),
       },
       {
         id: 'new-folder-root',
         label: '新建文件夹',
         icon: <FolderPlus size={14} />,
-        onClick: async () => {
-          const name = window.prompt('请输入文件夹名称：', '新建文件夹')
-          if (!name?.trim()) return
-          try {
-            await window.desktop.createFolder(workspaceRoot, name.trim())
-            onNotice?.(`已创建文件夹：${name.trim()}`)
-          } catch (err) {
-            onNotice?.(err instanceof Error ? err.message : '创建文件夹失败')
-          }
-        },
+        onClick: () => startCreate('create-folder', workspaceRoot, 0),
       },
       { type: 'separator' },
       {
@@ -105,9 +155,9 @@ function FileTreeImpl({
     ]
 
     setContextMenu({ x: event.clientX, y: event.clientY, items })
-  }, [onNotice, onOpenFile, onRefresh, workspaceRoot])
+  }, [onNotice, onRefresh, startCreate, workspaceRoot])
 
-  const handleNodeContextMenu = useCallback((event: MouseEvent, node: FileNode) => {
+  const handleNodeContextMenu = useCallback((event: MouseEvent, node: FileNode, depth: number) => {
     event.preventDefault()
     event.stopPropagation()
 
@@ -120,49 +170,20 @@ function FileTreeImpl({
           id: 'new-file-dir',
           label: '在此新建文档',
           icon: <FilePlus size={14} />,
-          onClick: async () => {
-            const name = window.prompt(`在「${node.name}」中新建 Markdown 文件：`, '新文档.md')
-            if (!name?.trim()) return
-            try {
-              const created = await window.desktop.createFile(node.path, name.trim())
-              onOpenFile?.(created)
-              onNotice?.(`已创建文档：${name.trim()}`)
-            } catch (err) {
-              onNotice?.(err instanceof Error ? err.message : '创建文档失败')
-            }
-          },
+          onClick: () => startCreate('create-file', node.path, depth + 1),
         },
         {
           id: 'new-folder-dir',
           label: '在此新建文件夹',
           icon: <FolderPlus size={14} />,
-          onClick: async () => {
-            const name = window.prompt(`在「${node.name}」中新建文件夹：`, '新建文件夹')
-            if (!name?.trim()) return
-            try {
-              await window.desktop.createFolder(node.path, name.trim())
-              onNotice?.(`已创建文件夹：${name.trim()}`)
-            } catch (err) {
-              onNotice?.(err instanceof Error ? err.message : '创建文件夹失败')
-            }
-          },
+          onClick: () => startCreate('create-folder', node.path, depth + 1),
         },
         { type: 'separator' },
         {
           id: 'rename-dir',
           label: '重命名',
           icon: <Edit3 size={14} />,
-          onClick: async () => {
-            const name = window.prompt('请输入新的文件夹名称：', node.name)
-            if (!name?.trim() || name.trim() === node.name) return
-            try {
-              const renamed = await window.desktop.renameFile(node.path, name.trim())
-              onRenameFile?.(node.path, renamed)
-              onNotice?.(`已重命名为：${name.trim()}`)
-            } catch (err) {
-              onNotice?.(err instanceof Error ? err.message : '重命名失败')
-            }
-          },
+          onClick: () => setInlineAction({ kind: 'rename', targetPath: node.path, value: node.name }),
         },
         {
           id: 'trash-dir',
@@ -191,23 +212,12 @@ function FileTreeImpl({
         },
       )
     } else {
-      // 文件节点
       items.push(
         {
           id: 'rename-file',
           label: '重命名',
           icon: <Edit3 size={14} />,
-          onClick: async () => {
-            const name = window.prompt('请输入新的文件名：', node.name)
-            if (!name?.trim() || name.trim() === node.name) return
-            try {
-              const renamed = await window.desktop.renameFile(node.path, name.trim())
-              onRenameFile?.(node.path, renamed)
-              onNotice?.(`已重命名为：${name.trim()}`)
-            } catch (err) {
-              onNotice?.(err instanceof Error ? err.message : '重命名失败')
-            }
-          },
+          onClick: () => setInlineAction({ kind: 'rename', targetPath: node.path, value: node.name }),
         },
         {
           id: 'trash-file',
@@ -266,7 +276,9 @@ function FileTreeImpl({
     }
 
     setContextMenu({ x: event.clientX, y: event.clientY, items })
-  }, [onDeleteFile, onNotice, onOpenFile, onRenameFile, workspaceRoot])
+  }, [onDeleteFile, onNotice, startCreate, workspaceRoot])
+
+  const workspaceName = workspaceRoot ? workspaceRoot.split(/[\\/]/).filter(Boolean).pop() ?? workspaceRoot : ''
 
   return (
     <div
@@ -275,6 +287,43 @@ function FileTreeImpl({
       aria-label="工作区文件"
       onContextMenu={handleContainerContextMenu}
     >
+      {workspaceRoot && (
+        <div className="workspace-header">
+          <span className="workspace-header-title" title={workspaceRoot}>{workspaceName}</span>
+          <div className="workspace-header-actions">
+            <button type="button" className="workspace-header-btn" aria-label="新建文档" title="新建 Markdown 文档" onClick={() => startCreate('create-file', workspaceRoot, 0)}>
+              <FilePlus size={14} />
+            </button>
+            <button type="button" className="workspace-header-btn" aria-label="新建文件夹" title="新建文件夹" onClick={() => startCreate('create-folder', workspaceRoot, 0)}>
+              <FolderPlus size={14} />
+            </button>
+            <button type="button" className="workspace-header-btn" aria-label="刷新工作区" title="刷新文件列表" onClick={() => onRefresh?.()}>
+              <RotateCw size={14} />
+            </button>
+            {onChangeWorkspace && (
+              <button type="button" className="workspace-header-btn" aria-label="切换工作区" title="打开其他文件夹" onClick={onChangeWorkspace}>
+                <FolderOpen size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {inlineAction && inlineAction.kind !== 'rename' && inlineAction.parentDir === workspaceRoot && (
+        <div className="tree-inline-row" style={{ paddingLeft: '12px' }}>
+          <span className="tree-chevron spacer" aria-hidden="true" />
+          {inlineAction.kind === 'create-folder' ? <Folder size={15} className="tree-icon-folder" /> : <FileText size={15} className="tree-icon-file" />}
+          <input
+            ref={inlineInputRef}
+            className="tree-inline-input"
+            value={inlineAction.value}
+            onChange={(e) => setInlineAction({ ...inlineAction, value: e.target.value })}
+            onKeyDown={handleInlineKeyDown}
+            onBlur={() => void submitInlineAction()}
+          />
+        </div>
+      )}
+
       {nodes.map((node) => (
         <FileTreeNode
           key={node.path}
@@ -282,6 +331,11 @@ function FileTreeImpl({
           depth={0}
           activePath={activePath}
           expandedPaths={expandedPaths}
+          inlineAction={inlineAction}
+          inlineInputRef={inlineInputRef}
+          onInlineChange={(value) => setInlineAction((cur) => (cur ? { ...cur, value } : null))}
+          onInlineKeyDown={handleInlineKeyDown}
+          onInlineBlur={() => void submitInlineAction()}
           onToggle={onToggle}
           onSelect={onSelect}
           onNodeContextMenu={handleNodeContextMenu}
@@ -307,9 +361,14 @@ type FileTreeNodeProps = {
   depth: number
   activePath: string
   expandedPaths: Set<string>
+  inlineAction: InlineAction | null
+  inlineInputRef: React.RefObject<HTMLInputElement | null>
+  onInlineChange: (value: string) => void
+  onInlineKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void
+  onInlineBlur: () => void
   onToggle: (path: string) => void
   onSelect: (path: string) => void
-  onNodeContextMenu: (event: MouseEvent, node: FileNode) => void
+  onNodeContextMenu: (event: MouseEvent, node: FileNode, depth: number) => void
 }
 
 function FileTreeNode({
@@ -317,46 +376,86 @@ function FileTreeNode({
   depth,
   activePath,
   expandedPaths,
+  inlineAction,
+  inlineInputRef,
+  onInlineChange,
+  onInlineKeyDown,
+  onInlineBlur,
   onToggle,
   onSelect,
   onNodeContextMenu,
 }: FileTreeNodeProps) {
   const isDirectory = node.kind === 'directory'
   const expanded = expandedPaths.has(node.path)
+  const isRenaming = inlineAction?.kind === 'rename' && inlineAction.targetPath === node.path
 
   return (
     <div role="treeitem" aria-expanded={isDirectory ? expanded : undefined}>
-      <button
-        type="button"
-        className={`tree-row${activePath === node.path ? ' is-selected' : ''}`}
-        style={{ paddingLeft: `${12 + depth * 16}px` }}
-        onClick={() => (isDirectory ? onToggle(node.path) : onSelect(node.path))}
-        onContextMenu={(event) => onNodeContextMenu(event, node)}
-        title={node.path}
-      >
-        {isDirectory ? (
-          <span className="tree-chevron" aria-hidden="true">
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </span>
-        ) : (
+      {isRenaming ? (
+        <div className="tree-inline-row" style={{ paddingLeft: `${12 + depth * 16}px` }}>
           <span className="tree-chevron spacer" aria-hidden="true" />
-        )}
-        {isDirectory ? (
-          expanded ? <FolderOpen size={16} strokeWidth={1.7} aria-hidden="true" /> : <Folder size={16} strokeWidth={1.7} aria-hidden="true" />
-        ) : (
-          <FileText size={16} strokeWidth={1.7} aria-hidden="true" />
-        )}
-        <span className="tree-label">{node.name}</span>
-      </button>
-      {isDirectory && expanded && node.children && (
+          {isDirectory ? <Folder size={15} className="tree-icon-folder" /> : <FileText size={15} className="tree-icon-file" />}
+          <input
+            ref={inlineInputRef}
+            className="tree-inline-input"
+            value={inlineAction.value}
+            onChange={(e) => onInlineChange(e.target.value)}
+            onKeyDown={onInlineKeyDown}
+            onBlur={onInlineBlur}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={`tree-row${activePath === node.path ? ' is-selected' : ''}`}
+          style={{ paddingLeft: `${12 + depth * 16}px` }}
+          onClick={() => (isDirectory ? onToggle(node.path) : onSelect(node.path))}
+          onContextMenu={(event) => onNodeContextMenu(event, node, depth)}
+          title={node.path}
+        >
+          {isDirectory ? (
+            <span className="tree-chevron" aria-hidden="true">
+              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </span>
+          ) : (
+            <span className="tree-chevron spacer" aria-hidden="true" />
+          )}
+          {isDirectory ? (
+            expanded ? <FolderOpen size={15} strokeWidth={1.7} className="tree-icon-folder" aria-hidden="true" /> : <Folder size={15} strokeWidth={1.7} className="tree-icon-folder" aria-hidden="true" />
+          ) : (
+            <FileText size={15} strokeWidth={1.7} className="tree-icon-file" aria-hidden="true" />
+          )}
+          <span className="tree-label">{node.name}</span>
+        </button>
+      )}
+      {isDirectory && expanded && (
         <div role="group">
-          {node.children.map((child) => (
+          {inlineAction && inlineAction.kind !== 'rename' && inlineAction.parentDir === node.path && (
+            <div className="tree-inline-row" style={{ paddingLeft: `${12 + (depth + 1) * 16}px` }}>
+              <span className="tree-chevron spacer" aria-hidden="true" />
+              {inlineAction.kind === 'create-folder' ? <Folder size={15} className="tree-icon-folder" /> : <FileText size={15} className="tree-icon-file" />}
+              <input
+                ref={inlineInputRef}
+                className="tree-inline-input"
+                value={inlineAction.value}
+                onChange={(e) => onInlineChange(e.target.value)}
+                onKeyDown={onInlineKeyDown}
+                onBlur={onInlineBlur}
+              />
+            </div>
+          )}
+          {node.children?.map((child) => (
             <FileTreeNode
               key={child.path}
               node={child}
               depth={depth + 1}
               activePath={activePath}
               expandedPaths={expandedPaths}
+              inlineAction={inlineAction}
+              inlineInputRef={inlineInputRef}
+              onInlineChange={onInlineChange}
+              onInlineKeyDown={onInlineKeyDown}
+              onInlineBlur={onInlineBlur}
               onToggle={onToggle}
               onSelect={onSelect}
               onNodeContextMenu={onNodeContextMenu}

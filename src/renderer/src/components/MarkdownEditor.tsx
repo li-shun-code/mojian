@@ -24,18 +24,27 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import {
   Bold,
+  CheckSquare,
   Code,
   Copy,
   ExternalLink,
   Heading1,
   Heading2,
+  Heading3,
+  Highlighter,
   Image as ImageIcon,
   Italic,
   Link,
+  List,
+  ListOrdered,
   Maximize2,
+  Minus,
+  Quote,
   Redo2,
   Scissors,
+  Sigma,
   Sparkles,
+  Strikethrough,
   Table as TableIcon,
   Trash2,
   Undo2,
@@ -625,7 +634,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }),
     Markdown,
     Image.configure({ allowBase64: true }),
-    Placeholder.configure({ placeholder: '开始写作，输入 # 创建标题…' }),
+    Placeholder.configure({ placeholder: '开始写作，输入 # 创建标题，或输入 / 插入模块…' }),
     Table.configure({ resizable: true }),
     TableRow,
     TableHeader,
@@ -1144,6 +1153,198 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
   }, [editor, focusMode, mode])
 
+  type SlashCommandDef = {
+    id: string
+    label: string
+    hint: string
+    keywords: string
+    icon: typeof Heading1
+    run: (ed: Editor) => void
+  }
+
+  const slashCommands = useMemo<SlashCommandDef[]>(() => [
+    { id: 'h1', label: '一级标题', hint: 'H1', keywords: 'h1 heading title 标题', icon: Heading1, run: (ed) => ed.chain().focus().setHeading({ level: 1 }).run() },
+    { id: 'h2', label: '二级标题', hint: 'H2', keywords: 'h2 heading 标题', icon: Heading2, run: (ed) => ed.chain().focus().setHeading({ level: 2 }).run() },
+    { id: 'h3', label: '三级标题', hint: 'H3', keywords: 'h3 heading 标题', icon: Heading3, run: (ed) => ed.chain().focus().setHeading({ level: 3 }).run() },
+    { id: 'bullet', label: '无序列表', hint: '- ', keywords: 'list bullet ul 列表', icon: List, run: (ed) => ed.chain().focus().toggleBulletList().run() },
+    { id: 'ordered', label: '有序列表', hint: '1.', keywords: 'list ordered ol 编号', icon: ListOrdered, run: (ed) => ed.chain().focus().toggleOrderedList().run() },
+    { id: 'task', label: '任务列表', hint: '[ ]', keywords: 'todo task check 待办', icon: CheckSquare, run: (ed) => ed.chain().focus().toggleTaskList().run() },
+    { id: 'quote', label: '引用块', hint: '>', keywords: 'quote blockquote 引用', icon: Quote, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
+    { id: 'code', label: '代码块', hint: '```', keywords: 'code block 代码', icon: Code, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
+    { id: 'mermaid', label: 'Mermaid 流程图', hint: 'graph', keywords: 'mermaid diagram chart 流程图', icon: Workflow, run: (ed) => ed.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B[结束]').run() },
+    { id: 'math', label: '数学公式块', hint: '$$', keywords: 'math katex latex 公式', icon: Sigma, run: (ed) => ed.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run() },
+    { id: 'table', label: '插入表格', hint: '3×3', keywords: 'table grid 表格', icon: TableIcon, run: (ed) => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { id: 'hr', label: '分割线', hint: '---', keywords: 'hr divider line 分割线', icon: Minus, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
+  ], [])
+
+  const [bubbleState, setBubbleState] = useState<{
+    x: number
+    y: number
+    text: string
+    bold: boolean
+    italic: boolean
+    strike: boolean
+    highlight: boolean
+    code: boolean
+    link: boolean
+    blockquote: boolean
+  } | null>(null)
+  const [bubbleLinkOpen, setBubbleLinkOpen] = useState(false)
+  const [bubbleLinkValue, setBubbleLinkValue] = useState('https://')
+
+  const [slashState, setSlashState] = useState<{
+    x: number
+    y: number
+    from: number
+    to: number
+    query: string
+    index: number
+  } | null>(null)
+
+  const [tableBarPos, setTableBarPos] = useState<{ x: number; y: number } | null>(null)
+
+  const filteredSlashCommands = useMemo(() => {
+    if (!slashState) return []
+    const q = slashState.query.trim().toLowerCase()
+    if (!q) return slashCommands
+    return slashCommands.filter(
+      (cmd) => cmd.label.toLowerCase().includes(q) || cmd.keywords.toLowerCase().includes(q) || cmd.hint.toLowerCase().includes(q),
+    )
+  }, [slashCommands, slashState])
+
+  const executeSlashCommand = useCallback((cmd: SlashCommandDef) => {
+    if (!editor || !slashState) return
+    editor.chain().focus().deleteRange({ from: slashState.from, to: slashState.to }).run()
+    cmd.run(editor)
+    setSlashState(null)
+  }, [editor, slashState])
+
+  useEffect(() => {
+    if (!editor || mode !== 'wysiwyg') {
+      setBubbleState(null)
+      setSlashState(null)
+      setTableBarPos(null)
+      return
+    }
+
+    const syncFloatingUi = () => {
+      const { from, to, empty } = editor.state.selection
+
+      // 1. Bubble menu for non-empty text selection outside codeBlock
+      if (!empty && !editor.isActive('codeBlock')) {
+        const text = editor.state.doc.textBetween(from, to, ' ').trim()
+        if (text) {
+          try {
+            const startCoords = editor.view.coordsAtPos(from)
+            const endCoords = editor.view.coordsAtPos(to)
+            const centerX = Math.max(170, Math.min(window.innerWidth - 170, (startCoords.left + endCoords.right) / 2))
+            const topY = Math.max(54, Math.min(startCoords.top, endCoords.top) - 10)
+            setBubbleState({
+              x: centerX,
+              y: topY,
+              text,
+              bold: editor.isActive('bold'),
+              italic: editor.isActive('italic'),
+              strike: editor.isActive('strike'),
+              highlight: editor.isActive('highlight'),
+              code: editor.isActive('code'),
+              link: editor.isActive('link'),
+              blockquote: editor.isActive('blockquote'),
+            })
+          } catch {
+            setBubbleState(null)
+          }
+        } else {
+          setBubbleState(null)
+        }
+      } else {
+        setBubbleState(null)
+        setBubbleLinkOpen(false)
+      }
+
+      // 2. Slash command detection when caret is in a paragraph starting with "/"
+      if (empty && !editor.isActive('codeBlock')) {
+        const $pos = editor.state.selection.$from
+        const parent = $pos.parent
+        if (parent.type.name === 'paragraph') {
+          const textBefore = parent.textBetween(0, $pos.parentOffset, '\n')
+          if (/^\/[^\s/]*$/.test(textBefore)) {
+            try {
+              const coords = editor.view.coordsAtPos(from)
+              setSlashState((prev) => ({
+                x: Math.min(window.innerWidth - 250, Math.max(16, coords.left)),
+                y: Math.min(window.innerHeight - 280, coords.bottom + 6),
+                from: from - textBefore.length,
+                to: from,
+                query: textBefore.slice(1),
+                index: prev?.query === textBefore.slice(1) ? prev.index : 0,
+              }))
+            } catch {
+              setSlashState(null)
+            }
+          } else {
+            setSlashState(null)
+          }
+        } else {
+          setSlashState(null)
+        }
+      } else {
+        setSlashState(null)
+      }
+
+      // 3. Table quick bar
+      if (editor.isActive('table')) {
+        try {
+          const domAt = editor.view.domAtPos(from)
+          const nodeEl = domAt.node instanceof Element ? domAt.node : domAt.node.parentElement
+          const tableEl = nodeEl?.closest('table')
+          if (tableEl) {
+            const rect = tableEl.getBoundingClientRect()
+            setTableBarPos({
+              x: Math.min(window.innerWidth - 220, Math.max(16, rect.right - 210)),
+              y: Math.max(48, rect.top - 32),
+            })
+          } else {
+            setTableBarPos(null)
+          }
+        } catch {
+          setTableBarPos(null)
+        }
+      } else {
+        setTableBarPos(null)
+      }
+    }
+
+    editor.on('selectionUpdate', syncFloatingUi)
+    editor.on('update', syncFloatingUi)
+    return () => {
+      editor.off('selectionUpdate', syncFloatingUi)
+      editor.off('update', syncFloatingUi)
+    }
+  }, [editor, mode])
+
+  useEffect(() => {
+    if (!slashState || filteredSlashCommands.length === 0) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashState((cur) => cur ? { ...cur, index: (cur.index + 1) % filteredSlashCommands.length } : null)
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashState((cur) => cur ? { ...cur, index: (cur.index - 1 + filteredSlashCommands.length) % filteredSlashCommands.length } : null)
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        const target = filteredSlashCommands[slashState.index] ?? filteredSlashCommands[0]
+        if (target) executeSlashCommand(target)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlashState(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [executeSlashCommand, filteredSlashCommands, slashState])
+
   // 滚动位置持久化：当前文档滚动时（rAF 节流）记录到 localStorage，按文档路径独立保存
   useEffect(() => {
     if (!scrollPositionKey) return
@@ -1541,6 +1742,131 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   return (
     <div className="editor-content-wrap">
       <EditorContent editor={editor} />
+      {bubbleState && editor && (
+        <div
+          className="editor-bubble-menu"
+          style={{ left: `${bubbleState.x}px`, top: `${bubbleState.y}px` }}
+          role="toolbar"
+          aria-label="文本格式工具栏"
+          onMouseDown={(event) => {
+            if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
+          }}
+        >
+          {bubbleLinkOpen ? (
+            <form
+              className="bubble-link-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const trimmed = bubbleLinkValue.trim()
+                if (trimmed) editor.chain().focus().setLink({ href: trimmed }).run()
+                setBubbleLinkOpen(false)
+              }}
+            >
+              <input
+                autoFocus
+                type="url"
+                value={bubbleLinkValue}
+                placeholder="输入链接 URL…"
+                onChange={(e) => setBubbleLinkValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setBubbleLinkOpen(false)
+                  }
+                }}
+              />
+              <button type="submit" className="bubble-link-apply">确定</button>
+              {bubbleState.link && (
+                <button
+                  type="button"
+                  className="bubble-btn"
+                  title="移除链接"
+                  onClick={() => {
+                    editor.chain().focus().unsetLink().run()
+                    setBubbleLinkOpen(false)
+                  }}
+                >
+                  <Unlink size={13} />
+                </button>
+              )}
+            </form>
+          ) : (
+            <>
+              <button type="button" className={`bubble-btn${bubbleState.bold ? ' is-active' : ''}`} title="加粗 (Ctrl+B)" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.italic ? ' is-active' : ''}`} title="斜体 (Ctrl+I)" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.strike ? ' is-active' : ''}`} title="删除线" onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.highlight ? ' is-active' : ''}`} title="高亮" onClick={() => editor.chain().focus().toggleHighlight().run()}><Highlighter size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.code ? ' is-active' : ''}`} title="行内代码" onClick={() => editor.chain().focus().toggleCode().run()}><Code size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.blockquote ? ' is-active' : ''}`} title="引用" onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={14} /></button>
+              <button
+                type="button"
+                className={`bubble-btn${bubbleState.link ? ' is-active' : ''}`}
+                title="插入/编辑链接"
+                onClick={() => {
+                  const href = (editor.getAttributes('link').href as string | undefined) ?? 'https://'
+                  setBubbleLinkValue(href)
+                  setBubbleLinkOpen(true)
+                }}
+              >
+                <Link size={14} />
+              </button>
+              <span className="bubble-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="bubble-btn is-ai"
+                title="AI 润色选中文本"
+                onClick={() => onTriggerAiActionRef.current?.('polish', bubbleState.text)}
+              >
+                <Sparkles size={13} />
+                <span>润色</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {slashState && filteredSlashCommands.length > 0 && (
+        <div
+          className="slash-command-menu"
+          style={{ left: `${slashState.x}px`, top: `${slashState.y}px` }}
+          role="listbox"
+          aria-label="插入内容块"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {filteredSlashCommands.map((cmd, idx) => {
+            const Icon = cmd.icon
+            return (
+              <button
+                type="button"
+                key={cmd.id}
+                role="option"
+                aria-selected={idx === slashState.index}
+                className={`slash-command-item${idx === slashState.index ? ' is-selected' : ''}`}
+                onMouseEnter={() => setSlashState((cur) => cur ? { ...cur, index: idx } : null)}
+                onClick={() => executeSlashCommand(cmd)}
+              >
+                <span className="slash-command-icon"><Icon size={15} /></span>
+                <span className="slash-command-label">{cmd.label}</span>
+                <span className="slash-command-hint">{cmd.hint}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {tableBarPos && editor && (
+        <div
+          className="table-quick-bar"
+          style={{ left: `${tableBarPos.x}px`, top: `${tableBarPos.y}px` }}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()}>+行</button>
+          <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()}>+列</button>
+          <button type="button" onClick={() => editor.chain().focus().deleteRow().run()}>删行</button>
+          <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()}>删列</button>
+        </div>
+      )}
+
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}

@@ -439,6 +439,10 @@ pub fn run() {
             app.on_menu_event(|app_handle, event| {
                 menu::handle_menu_event(app_handle, event.id().as_ref());
             });
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.hide_menu();
+            }
 
             // Silent update check 4s after startup
             let startup_app = app.handle().clone();

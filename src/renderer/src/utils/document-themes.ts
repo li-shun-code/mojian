@@ -11,27 +11,50 @@ export type BuiltInDocumentTheme = {
 const THEME_STYLES: Record<string, string> = {
   github: `
 :scope:scope, :scope:scope .tiptap-editor {
-  color: #24292f;
+  color: #1e293b;
   background: #ffffff;
-  font-family: Arial, "Microsoft YaHei", sans-serif;
-  line-height: 1.75;
+  font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  line-height: 1.82;
 }
 :scope:scope h1, :scope:scope .tiptap-editor h1,
 :scope:scope h2, :scope:scope .tiptap-editor h2,
 :scope:scope h3, :scope:scope .tiptap-editor h3,
 :scope:scope h4, :scope:scope .tiptap-editor h4,
 :scope:scope h5, :scope:scope .tiptap-editor h5,
-:scope:scope h6, :scope:scope .tiptap-editor h6 { color: #24292f; line-height: 1.35; }
-:scope:scope h1, :scope:scope .tiptap-editor h1,
-:scope:scope h2, :scope:scope .tiptap-editor h2 { padding-bottom: .35em; border-bottom: 1px solid #d0d7de; }
-:scope:scope p, :scope:scope .tiptap-editor p { color: #24292f; }
-:scope:scope a, :scope:scope .tiptap-editor a { color: #0969da; }
-:scope:scope blockquote, :scope:scope .tiptap-editor blockquote { border-left: 4px solid #d0d7de; color: #57606a; background: #f6f8fa; }
-:scope:scope code, :scope:scope .tiptap-editor code { color: #24292f; background: #f6f8fa; }
-:scope:scope pre, :scope:scope .tiptap-editor pre { border: 1px solid #d0d7de; border-radius: 7px; color: #24292f; background: #f6f8fa; }
-:scope:scope th, :scope:scope .tiptap-editor th { background: #f6f8fa; }
+:scope:scope h6, :scope:scope .tiptap-editor h6 {
+  color: #0f172a;
+  line-height: 1.35;
+  letter-spacing: -0.018em;
+}
+:scope:scope h1, :scope:scope .tiptap-editor h1 {
+  padding-bottom: .38em;
+  border-bottom: 1px solid #e2e8f0;
+}
+:scope:scope h2, :scope:scope .tiptap-editor h2 {
+  padding-bottom: .28em;
+  border-bottom: 1px solid #f1f5f9;
+}
+:scope:scope p, :scope:scope .tiptap-editor p { color: #334155; }
+:scope:scope a, :scope:scope .tiptap-editor a { color: #2563eb; }
+:scope:scope blockquote, :scope:scope .tiptap-editor blockquote {
+  border-left: 3px solid #3b82f6;
+  color: #475569;
+  background: #f8fafc;
+}
+:scope:scope code, :scope:scope .tiptap-editor code {
+  color: #be185d;
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+:scope:scope pre, :scope:scope .tiptap-editor pre {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  color: #1e293b;
+  background: #f8fafc;
+}
+:scope:scope th, :scope:scope .tiptap-editor th { background: #f8fafc; color: #0f172a; }
 :scope:scope th, :scope:scope .tiptap-editor th,
-:scope:scope td, :scope:scope .tiptap-editor td { border: 1px solid #d0d7de; }
+:scope:scope td, :scope:scope .tiptap-editor td { border: 1px solid #e2e8f0; }
 `,
   newsprint: `
 :scope:scope, :scope:scope .tiptap-editor {
