@@ -109,7 +109,10 @@ export type EditorCommands = {
   toggleBold: () => void
   toggleItalic: () => void
   toggleStrike: () => void
+  toggleHighlight: () => void
   toggleInlineCode: () => void
+  undo: () => void
+  redo: () => void
   setHeading: (level: 1 | 2 | 3 | 4 | 5 | 6) => void
   setParagraph: () => void
   setLink: (url: string) => void
@@ -1302,7 +1305,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             const rect = tableEl.getBoundingClientRect()
             setTableBarPos({
               x: Math.min(window.innerWidth - 220, Math.max(16, rect.right - 210)),
-              y: Math.max(48, rect.top - 32),
+              y: Math.min(window.innerHeight - 72, rect.bottom + 6),
             })
           } else {
             setTableBarPos(null)
@@ -1521,7 +1524,10 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     toggleBold: () => editor?.chain().focus().toggleBold().run(),
     toggleItalic: () => editor?.chain().focus().toggleItalic().run(),
     toggleStrike: () => editor?.chain().focus().toggleStrike().run(),
+    toggleHighlight: () => editor?.chain().focus().toggleHighlight().run(),
     toggleInlineCode: () => editor?.chain().focus().toggleCode().run(),
+    undo: () => editor?.chain().focus().undo().run(),
+    redo: () => editor?.chain().focus().redo().run(),
     setHeading: (level) => editor?.chain().focus().toggleHeading({ level }).run(),
     setParagraph: () => editor?.chain().focus().setParagraph().run(),
     setLink: (url) => editor?.chain().focus().setLink({ href: url }).run(),

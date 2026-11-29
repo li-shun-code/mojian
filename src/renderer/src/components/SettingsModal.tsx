@@ -1073,6 +1073,14 @@ export function SettingsModal({
                 <div className="settings-ai-test-result is-error">
                   <AlertTriangle size={15} strokeWidth={2} aria-hidden="true" />
                   <span>{updateState.error}</span>
+                  <button
+                    type="button"
+                    className="settings-text-btn"
+                    style={{ marginLeft: 'auto', color: 'var(--accent)', fontWeight: 600 }}
+                    onClick={() => void window.desktop.openExternal('https://github.com/li-shun-code/mojian/releases/latest')}
+                  >
+                    前往 GitHub Releases
+                  </button>
                 </div>
               )}
             </div>

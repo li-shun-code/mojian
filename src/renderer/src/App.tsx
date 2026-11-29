@@ -1,5 +1,45 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type WheelEvent } from 'react'
-import { AlertTriangle, AlignCenter, ChevronLeft, Code2, Columns2, FileText, Focus, FolderOpen, History, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  AlignCenter,
+  Bold,
+  Camera,
+  CheckSquare,
+  ChevronLeft,
+  Code,
+  Code2,
+  Columns2,
+  FileCode2,
+  FileText,
+  Focus,
+  FolderOpen,
+  FolderTree,
+  Heading1,
+  Heading2,
+  Heading3,
+  Highlighter,
+  History,
+  Image as ImageIcon,
+  Italic,
+  Link,
+  List,
+  ListOrdered,
+  ListTree,
+  Menu,
+  Minus,
+  Moon,
+  PanelLeft,
+  Quote,
+  Redo2,
+  Search,
+  Settings,
+  Sparkles,
+  Strikethrough,
+  Sun,
+  Table as TableIcon,
+  Undo2,
+  X,
+} from 'lucide-react'
 import type { AiOperation, FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
 import { FileTree } from '@renderer/components/FileTree'
 import { IconButton } from '@renderer/components/IconButton'
@@ -1253,7 +1293,7 @@ export function App() {
     { id: 'menu-exp-docx', label: '导出 Word (.docx)…', onClick: () => void exportDocument('docx') },
     { id: 'menu-print', label: '打印…', shortcut: 'Ctrl+P', onClick: () => void window.desktop.print() },
     { type: 'separator' },
-    { id: 'menu-themes', label: '文档主题设置…', onClick: () => handleOpenSettings('themes') },
+    { id: 'menu-themes', label: '文档主题设置…', onClick: () => handleOpenSettings('theme') },
     { id: 'menu-settings', label: '首选项与设置…', shortcut: 'Ctrl+,', onClick: () => handleOpenSettings('runners') },
     { id: 'menu-shortcuts', label: '快捷键参考', onClick: () => setShortcutsOpen(true) },
     { id: 'menu-welcome', label: '功能全景指南', onClick: () => openWelcomeDocument() },
@@ -1274,9 +1314,18 @@ export function App() {
         {sidebarOpen && (
           <aside className="sidebar" aria-label="文档导航">
             <div className="sidebar-tabs" role="tablist" aria-label="文档导航模式">
-              <button type="button" role="tab" aria-selected={sidebarTab === 'files'} className={sidebarTab === 'files' ? 'is-active' : ''} onClick={() => setSidebarTab('files')}>文件</button>
-              <button type="button" role="tab" aria-selected={sidebarTab === 'outline'} className={sidebarTab === 'outline' ? 'is-active' : ''} onClick={() => setSidebarTab('outline')}>大纲</button>
-              <button type="button" role="tab" aria-selected={sidebarTab === 'search'} className={sidebarTab === 'search' ? 'is-active' : ''} onClick={() => { setSidebarTab('search'); window.requestAnimationFrame(() => workspaceSearchInputRef.current?.focus()) }}>搜索</button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'files'} className={sidebarTab === 'files' ? 'is-active' : ''} onClick={() => setSidebarTab('files')}>
+                <FolderTree size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>文件</span>
+              </button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'outline'} className={sidebarTab === 'outline' ? 'is-active' : ''} onClick={() => setSidebarTab('outline')}>
+                <ListTree size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>大纲</span>
+              </button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'search'} className={sidebarTab === 'search' ? 'is-active' : ''} onClick={() => { setSidebarTab('search'); window.requestAnimationFrame(() => workspaceSearchInputRef.current?.focus()) }}>
+                <Search size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>搜索</span>
+              </button>
             </div>
             <div className="sidebar-scroll">
               {sidebarTab === 'files' ? (
@@ -1525,15 +1574,49 @@ export function App() {
             <div className="document-tabs-actions" role="toolbar" aria-label="编辑器工具栏">
               <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
               <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
-              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
-              <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
-              <span className="toolbar-divider" aria-hidden="true" />
-              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
               <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
+              <span className="toolbar-divider" aria-hidden="true" />
               <IconButton icon={Sparkles} label={aiOpen ? '关闭 AI 面板' : '打开 AI 面板'} onClick={() => setAiOpen((current) => !current)} active={aiOpen} />
+              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
               <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
             </div>
           </div>
+          {mode === 'wysiwyg' && !focusMode && (
+            <div className="editor-format-bar" role="toolbar" aria-label="格式工具栏">
+              <div className="format-bar-group">
+                <button type="button" className="format-bar-btn" title="撤销 (Ctrl+Z)" aria-label="撤销" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.undo()}><Undo2 size={14} /></button>
+                <button type="button" className="format-bar-btn" title="重做 (Ctrl+Y)" aria-label="重做" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.redo()}><Redo2 size={14} /></button>
+              </div>
+              <span className="format-bar-divider" aria-hidden="true" />
+              <div className="format-bar-group">
+                <button type="button" className="format-bar-btn" title="一级标题 (Ctrl+1)" aria-label="一级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(1)}><Heading1 size={15} /></button>
+                <button type="button" className="format-bar-btn" title="二级标题 (Ctrl+2)" aria-label="二级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(2)}><Heading2 size={15} /></button>
+                <button type="button" className="format-bar-btn" title="三级标题 (Ctrl+3)" aria-label="三级标题" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.setHeading(3)}><Heading3 size={15} /></button>
+              </div>
+              <span className="format-bar-divider" aria-hidden="true" />
+              <div className="format-bar-group">
+                <button type="button" className="format-bar-btn" title="加粗 (Ctrl+B)" aria-label="加粗" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBold()}><Bold size={14} /></button>
+                <button type="button" className="format-bar-btn" title="斜体 (Ctrl+I)" aria-label="斜体" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleItalic()}><Italic size={14} /></button>
+                <button type="button" className="format-bar-btn" title="删除线 (Ctrl+Shift+X)" aria-label="删除线" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleStrike()}><Strikethrough size={14} /></button>
+                <button type="button" className="format-bar-btn" title="高亮标记" aria-label="高亮标记" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleHighlight()}><Highlighter size={14} /></button>
+                <button type="button" className="format-bar-btn" title="行内代码 (Ctrl+Shift+`)" aria-label="行内代码" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleInlineCode()}><Code size={14} /></button>
+              </div>
+              <span className="format-bar-divider" aria-hidden="true" />
+              <div className="format-bar-group">
+                <button type="button" className="format-bar-btn" title="无序列表 (Ctrl+Shift+8)" aria-label="无序列表" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBulletList()}><List size={14} /></button>
+                <button type="button" className="format-bar-btn" title="有序列表 (Ctrl+Shift+7)" aria-label="有序列表" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleOrderedList()}><ListOrdered size={14} /></button>
+                <button type="button" className="format-bar-btn" title="任务清单 (Ctrl+Shift+9)" aria-label="任务清单" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleTaskList()}><CheckSquare size={14} /></button>
+              </div>
+              <span className="format-bar-divider" aria-hidden="true" />
+              <div className="format-bar-group">
+                <button type="button" className="format-bar-btn" title="引用块 (Ctrl+Shift+Q)" aria-label="引用块" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleBlockquote()}><Quote size={14} /></button>
+                <button type="button" className="format-bar-btn" title="代码块 (Ctrl+Shift+K)" aria-label="代码块" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.toggleCodeBlock()}><FileCode2 size={14} /></button>
+                <button type="button" className="format-bar-btn" title="插入表格" aria-label="插入表格" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.insertTable()}><TableIcon size={14} /></button>
+                <button type="button" className="format-bar-btn" title="插入链接 (Ctrl+K)" aria-label="插入链接" onMouseDown={(e) => e.preventDefault()} onClick={insertLink}><Link size={14} /></button>
+                <button type="button" className="format-bar-btn" title="分割线" aria-label="分割线" onMouseDown={(e) => e.preventDefault()} onClick={() => editorRef.current?.insertHorizontalRule()}><Minus size={14} /></button>
+              </div>
+            </div>
+          )}
           {tabContextMenu && tabContextMenuItems.length > 0 && (
             <ContextMenu
               x={tabContextMenu.x}
@@ -1566,8 +1649,42 @@ export function App() {
           </div>
 
           <footer className="status-bar">
+            <div className="status-left">
+              {activePath ? (
+                <button
+                  type="button"
+                  className="status-path-btn"
+                  title={`在文件夹中显示：${activePath}`}
+                  onClick={() => void window.desktop.showInFolder(activePath)}
+                >
+                  <span className={`status-dot is-${autoSaveStatus}`} aria-hidden="true" />
+                  <span className="status-path-text">{documentTitle}</span>
+                </button>
+              ) : (
+                <span className="status-path-label">{documentTitle}</span>
+              )}
+              {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
+            </div>
             <span className="status-spacer" />
             <div className="status-info">
+              <button
+                type="button"
+                className={`status-pill-btn${wideEditor ? ' is-accent' : ''}`}
+                title={wideEditor ? '切换为标准阅读宽度' : '切换为宽屏阅读宽度'}
+                onClick={toggleWideEditor}
+              >
+                <Columns2 size={12} aria-hidden="true" />
+                <span>{wideEditor ? '宽屏' : '标准'}</span>
+              </button>
+              <button
+                type="button"
+                className={`status-pill-btn${typewriterMode ? ' is-accent' : ''}`}
+                title="打字机模式 (F9)"
+                onClick={() => setTypewriterMode((current) => !current)}
+              >
+                <AlignCenter size={12} aria-hidden="true" />
+                <span>打字机</span>
+              </button>
               <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.characters.toLocaleString()} 字符</span>
               <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.words.toLocaleString()} 词</span>
               <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
@@ -1589,7 +1706,6 @@ export function App() {
               >
                 {mode === 'source' ? 'Markdown 源码' : '所见即所得'}
               </button>
-              {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
               <span>UTF-8</span>
             </div>
           </footer>
@@ -1771,7 +1887,7 @@ export function App() {
                         role="menuitem"
                         onClick={() => void handleDownload('png')}
                       >
-                        <span className="dropdown-icon">🖼️</span> 下载为 PNG 图片
+                        <ImageIcon size={14} aria-hidden="true" /> 下载为 PNG 图片
                       </button>
                       {preview.kind === 'svg' && (
                         <button
@@ -1780,7 +1896,7 @@ export function App() {
                           role="menuitem"
                           onClick={() => void handleDownload('svg')}
                         >
-                          <span className="dropdown-icon">📐</span> 下载为 SVG 矢量图
+                          <FileCode2 size={14} aria-hidden="true" /> 下载为 SVG 矢量图
                         </button>
                       )}
                       <button
@@ -1789,7 +1905,7 @@ export function App() {
                         role="menuitem"
                         onClick={() => void handleDownload('jpeg')}
                       >
-                        <span className="dropdown-icon">📷</span> 下载为 JPEG 图片
+                        <Camera size={14} aria-hidden="true" /> 下载为 JPEG 图片
                       </button>
                     </div>
                   )}

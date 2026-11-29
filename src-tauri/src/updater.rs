@@ -3,11 +3,14 @@ use futures_util::StreamExt;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
-const GITHUB_LATEST_URL: &str = "https://api.github.com/repos/li-shun-code/mojian/releases/latest";
+const GITHUB_API_LATEST_URL: &str = "https://api.github.com/repos/li-shun-code/mojian/releases/latest";
+const GITHUB_WEB_LATEST_URL: &str = "https://github.com/li-shun-code/mojian/releases/latest";
+const GITHUB_REPO_DOWNLOAD_BASE: &str = "https://github.com/li-shun-code/mojian/releases/download";
 
 #[derive(Clone, Default)]
 pub struct UpdaterState {
@@ -88,6 +91,67 @@ fn pick_installer_asset(assets: &[Value]) -> Option<(String, String)> {
     None
 }
 
+fn fallback_asset_for_version(version: &str) -> Option<(String, String)> {
+    let tag = format!("v{version}");
+    if cfg!(target_os = "windows") {
+        let name = format!("Mojian_{version}_x64-setup.exe");
+        let url = format!("{GITHUB_REPO_DOWNLOAD_BASE}/{tag}/{name}");
+        Some((name, url))
+    } else if cfg!(target_os = "macos") {
+        let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x64" };
+        let name = format!("Mojian_{version}_{arch}.dmg");
+        let url = format!("{GITHUB_REPO_DOWNLOAD_BASE}/{tag}/{name}");
+        Some((name, url))
+    } else {
+        None
+    }
+}
+
+async fn resolve_latest_release(client: &reqwest::Client) -> Result<(String, Option<(String, String)>), String> {
+    // Tier 1: GitHub Releases API (provides exact asset filenames and download URLs)
+    if let Ok(resp) = client
+        .get(GITHUB_API_LATEST_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(release) = resp.json::<Value>().await {
+                let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+                let version = tag.trim_start_matches(['v', 'V']).to_string();
+                if !version.is_empty() {
+                    let assets = release
+                        .get("assets")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let picked = pick_installer_asset(&assets).or_else(|| fallback_asset_for_version(&version));
+                    return Ok((version, picked));
+                }
+            }
+        }
+    }
+
+    // Tier 2: Web redirect fallback (no GitHub API 60/hr IP rate-limit!)
+    let web_resp = client
+        .get(GITHUB_WEB_LATEST_URL)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接 GitHub Releases：{e}"))?;
+
+    let final_url = web_resp.url().as_str().to_string();
+    if let Some(tag_part) = final_url.split("/releases/tag/").nth(1) {
+        let tag = tag_part.split(['?', '#', '/']).next().unwrap_or("");
+        let version = tag.trim_start_matches(['v', 'V']).to_string();
+        if !version.is_empty() {
+            let asset = fallback_asset_for_version(&version);
+            return Ok((version, asset));
+        }
+    }
+
+    Err(format!("未能解析最新版本号（响应状态：{}）", web_resp.status()))
+}
+
 impl UpdaterState {
     pub async fn get_state(&self) -> UpdateState {
         self.inner.lock().await.state.clone().into()
@@ -113,6 +177,8 @@ impl UpdaterState {
 
         let client = reqwest::Client::builder()
             .user_agent(format!("Mojian/{current_version}"))
+            .connect_timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(300))
             .build();
 
         let client = match client {
@@ -131,27 +197,15 @@ impl UpdaterState {
             }
         };
 
-        let resp = match client.get(GITHUB_LATEST_URL).send().await {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
+        let (remote_version, asset_opt) = match resolve_latest_release(&client).await {
+            Ok(result) => result,
+            Err(err_msg) => {
                 return self
                     .set_state(
                         &app,
                         UpdateStateRaw {
                             status: "error".to_string(),
-                            error: Some(format!("检查更新失败：HTTP {}", r.status())),
-                            ..Default::default()
-                        },
-                    )
-                    .await;
-            }
-            Err(e) => {
-                return self
-                    .set_state(
-                        &app,
-                        UpdateStateRaw {
-                            status: "error".to_string(),
-                            error: Some(format!("网络请求失败：{e}")),
+                            error: Some(err_msg),
                             ..Default::default()
                         },
                     )
@@ -159,52 +213,20 @@ impl UpdaterState {
             }
         };
 
-        let release: Value = match resp.json().await {
-            Ok(v) => v,
-            Err(e) => {
-                return self
-                    .set_state(
-                        &app,
-                        UpdateStateRaw {
-                            status: "error".to_string(),
-                            error: Some(format!("解析版本信息失败：{e}")),
-                            ..Default::default()
-                        },
-                    )
-                    .await;
-            }
-        };
-
-        let tag_name = release
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let remote_version = tag_name.trim_start_matches(['v', 'V']).to_string();
-
-        if remote_version.is_empty() || !is_newer_version(&remote_version, current_version) {
+        if !is_newer_version(&remote_version, current_version) {
             return self
                 .set_state(
                     &app,
                     UpdateStateRaw {
                         status: "not-available".to_string(),
-                        version: if remote_version.is_empty() {
-                            None
-                        } else {
-                            Some(remote_version)
-                        },
+                        version: Some(remote_version),
                         ..Default::default()
                     },
                 )
                 .await;
         }
 
-        let assets = release
-            .get("assets")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-
-        let Some((asset_name, download_url)) = pick_installer_asset(&assets) else {
+        let Some((asset_name, download_url)) = asset_opt else {
             return self
                 .set_state(
                     &app,
