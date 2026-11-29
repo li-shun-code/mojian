@@ -4,10 +4,12 @@ mod menu;
 mod runner;
 mod storage;
 mod types;
+mod updater;
 mod workspace;
 
 use ai::AiCancelRegistry;
 use runner::RunnerCancelRegistry;
+use updater::UpdaterState;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -404,28 +406,18 @@ async fn cancel_execution(
 }
 
 #[tauri::command]
-fn check_for_updates() -> UpdateState {
-    UpdateState {
-        status: "unsupported".to_string(),
-        version: None,
-        percent: None,
-        error: Some("当前轻量版请前往 GitHub Releases 检查更新".to_string()),
-    }
+async fn check_for_updates(app: AppHandle, updater: State<'_, UpdaterState>) -> Result<UpdateState, String> {
+    Ok(updater.inner().clone().check_and_download(app).await)
 }
 
 #[tauri::command]
-fn install_update() -> Result<(), String> {
-    Ok(())
+async fn install_update(app: AppHandle, updater: State<'_, UpdaterState>) -> Result<(), String> {
+    updater.inner().install(&app).await
 }
 
 #[tauri::command]
-fn get_update_state() -> UpdateState {
-    UpdateState {
-        status: "idle".to_string(),
-        version: None,
-        percent: None,
-        error: None,
-    }
+async fn get_update_state(updater: State<'_, UpdaterState>) -> Result<UpdateState, String> {
+    Ok(updater.inner().get_state().await)
 }
 
 #[tauri::command]
@@ -435,15 +427,25 @@ fn log_to_file(level: String, message: String, meta: Option<Value>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let updater_state = UpdaterState::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AiCancelRegistry::default())
         .manage(RunnerCancelRegistry::default())
-        .setup(|app| {
+        .manage(updater_state.clone())
+        .setup(move |app| {
             let menu = menu::build_app_menu(app.handle())?;
             app.set_menu(menu)?;
             app.on_menu_event(|app_handle, event| {
                 menu::handle_menu_event(app_handle, event.id().as_ref());
+            });
+
+            // Silent update check 4s after startup
+            let startup_app = app.handle().clone();
+            let startup_updater = updater_state.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                let _ = startup_updater.check_and_download(startup_app).await;
             });
 
             // Open file passed via CLI / file association on launch
