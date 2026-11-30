@@ -1861,9 +1861,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
    ========================================================================== */
 .source-editor-wrap {
   display: flex;
-  height: 100%;
-  min-height: calc(100vh - 120px);
-  overflow: hidden;
+  height: auto;
+  min-height: calc(100vh - 140px);
+  overflow: visible;
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -1891,7 +1891,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   flex: 1;
   resize: none;
   padding: 0 16px;
-  overflow: auto;
+  overflow: hidden;
   border: 0;
   color: var(--text);
   background: transparent;

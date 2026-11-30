@@ -210,15 +210,24 @@ type MarkdownEditorProps = {
   onRunCode?: (language: string, code: string, workingDirectory?: string) => void
 }
 
+function scrollSourceLineIntoView(source: HTMLTextAreaElement, line: number) {
+  const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
+  const scroller = source.closest('.editor-scroll') as HTMLElement | null
+  if (scroller) {
+    const targetTop = Math.max(0, source.offsetTop + (line - 1) * lineHeight - scroller.clientHeight / 3)
+    scroller.scrollTop = targetTop
+  } else {
+    source.scrollTop = Math.max(0, (line - 1) * lineHeight - source.clientHeight / 3)
+  }
+}
+
 function selectSourceLine(source: HTMLTextAreaElement, line: number) {
   const lines = source.value.split('\n')
   const safeLine = Math.max(1, Math.min(line, lines.length))
   const start = lines.slice(0, safeLine - 1).reduce((total, item) => total + item.length + 1, 0)
   source.focus()
   source.setSelectionRange(start, start + (lines[safeLine - 1]?.length ?? 0))
-  const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
-  const targetTop = Math.max(0, (safeLine - 1) * lineHeight - source.clientHeight / 3)
-  source.scrollTop = targetTop
+  scrollSourceLineIntoView(source, safeLine)
 }
 
 type EditorSearchMatch = TextSearchMatch & { from: number; to: number }
@@ -1160,7 +1169,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
   const getScrollTarget = useCallback((): HTMLElement | null => {
     if (!scrollPositionKeyRef.current) return null
-    if (mode === 'source') return sourceRef.current
+    if (mode === 'source') {
+      return (sourceRef.current?.closest('.editor-scroll') as HTMLElement | null) ?? sourceRef.current
+    }
     const dom = editor?.view.dom
     return dom ? (dom.closest('.editor-scroll') as HTMLElement | null) : null
   }, [editor, mode])
@@ -1202,8 +1213,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       source.focus()
       source.setSelectionRange(match.from, match.to)
       const matchLine = source.value.slice(0, match.from).split('\n').length
-      const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
-      source.scrollTop = Math.max(0, (matchLine - 1) * lineHeight - source.clientHeight / 3)
+      scrollSourceLineIntoView(source, matchLine)
     } else {
       editor?.chain().setTextSelection({ from: match.from, to: match.to }).scrollIntoView().focus().run()
     }
@@ -1901,6 +1911,19 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     },
   }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, mode, selectSearchMatch, workspaceRoot])
 
+  useEffect(() => {
+    if (mode !== 'source') return
+    const syncHeight = () => {
+      const el = sourceRef.current
+      if (!el) return
+      el.style.height = 'auto'
+      el.style.height = `${el.scrollHeight}px`
+    }
+    syncHeight()
+    window.addEventListener('resize', syncHeight)
+    return () => window.removeEventListener('resize', syncHeight)
+  }, [markdown, mode])
+
   if (mode === 'source') {
     const lineCount = Math.max(1, markdown.split(/\r?\n/).length)
     return (
@@ -1916,9 +1939,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           spellCheck="false"
           wrap="soft"
           onChange={(event) => onSourceChange(event.target.value)}
-          onScroll={(event) => {
-            if (sourceGutterRef.current) sourceGutterRef.current.scrollTop = event.currentTarget.scrollTop
-          }}
           onSelect={(event) => {
             const textarea = event.currentTarget
             const textBefore = textarea.value.slice(0, textarea.selectionStart)

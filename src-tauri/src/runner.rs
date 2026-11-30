@@ -155,7 +155,8 @@ pub async fn execute_code_snippet(
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = Command::new("cmd");
-        c.args(["/C", &cmd_str]);
+        c.raw_arg("/C");
+        c.raw_arg(format!("\"{cmd_str}\""));
         c.creation_flags(0x08000000);
         c
     };
@@ -367,5 +368,28 @@ mod tests {
             cmd,
             "gcc \"/tmp/snippet.c\" -o \"/tmp/snippet\" && \"/tmp/snippet\""
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_cmd_raw_arg_preserves_quoted_script_path() {
+        use std::os::windows::process::CommandExt;
+        let temp_dir = std::env::temp_dir().join(format!("mojian-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let script = temp_dir.join("hello world.cmd");
+        std::fs::write(&script, "@echo off\r\necho OK_QUOTED_PATH\r\n").unwrap();
+
+        let out_bin = temp_dir.join("snippet.exe");
+        let cmd_str = build_command_string("\"{file}\"", &script, &out_bin);
+        let output = std::process::Command::new("cmd")
+            .raw_arg("/C")
+            .raw_arg(format!("\"{cmd_str}\""))
+            .creation_flags(0x08000000)
+            .output()
+            .unwrap();
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "OK_QUOTED_PATH");
     }
 }
