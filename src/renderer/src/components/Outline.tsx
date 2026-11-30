@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ListTree } from 'lucide-react'
 import type { OutlineItem } from '@renderer/utils/markdown'
 
@@ -45,6 +45,17 @@ function findActiveHeadingId(items: OutlineItem[], activeLine: number): string |
     else break
   }
   return activeId
+}
+
+function findAncestorIds(nodes: OutlineNode[], targetId: string, path: string[] = []): string[] | null {
+  for (const node of nodes) {
+    if (node.item.id === targetId) return path
+    if (node.children.length > 0) {
+      const found = findAncestorIds(node.children, targetId, [...path, node.item.id])
+      if (found) return found
+    }
+  }
+  return null
 }
 
 type OutlineNodeRowProps = {
@@ -112,6 +123,18 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
   const activeHeadingId = useMemo(() => findActiveHeadingId(items, activeLine), [items, activeLine])
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set<string>())
 
+  useEffect(() => {
+    if (!activeHeadingId) return
+    const ancestors = findAncestorIds(tree, activeHeadingId)
+    if (!ancestors || ancestors.length === 0) return
+    setExpandedIds((prev) => {
+      if (ancestors.every((id) => prev.has(id))) return prev
+      const next = new Set(prev)
+      for (const id of ancestors) next.add(id)
+      return next
+    })
+  }, [activeHeadingId, tree])
+
   const allExpanded = expandableIds.length > 0 && expandableIds.every((id) => expandedIds.has(id))
 
   const toggle = (id: string) => {
@@ -138,9 +161,8 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
 
   return (
     <>
-      <div className="outline-toolbar">
-        <span className="outline-toolbar-count">{items.length} 个标题</span>
-        {expandableIds.length > 0 && (
+      {expandableIds.length > 0 && (
+        <div className="outline-toolbar">
           <button
             type="button"
             className="outline-toolbar-btn"
@@ -150,8 +172,8 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
             {allExpanded ? <ChevronsDownUp size={13} aria-hidden="true" /> : <ChevronsUpDown size={13} aria-hidden="true" />}
             <span>{allExpanded ? '收起全部' : '展开全部'}</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
       <div className="outline-list" role="tree" aria-label="文档大纲">
         {tree.map((node) => (
           <OutlineNodeRow

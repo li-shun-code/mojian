@@ -13,11 +13,9 @@ import {
   History,
   Image as ImageIcon,
   ListTree,
-  Moon,
   PanelLeft,
   Search,
   Settings,
-  Sun,
   X,
 } from 'lucide-react'
 import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
@@ -107,6 +105,7 @@ export function App() {
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
   const [linkPromptOpen, setLinkPromptOpen] = useState(false)
   const [linkPromptUrl, setLinkPromptUrl] = useState('https://')
+  const [wordCountOpen, setWordCountOpen] = useState(false)
   const [typewriterMode, setTypewriterMode] = useState(() => localStorage.getItem('markdown-desk-typewriter') === 'on')
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('markdown-desk-theme') as Theme | null) ?? 'light')
   const [documentThemeId, setDocumentThemeId] = useState(() => normalizeDocumentThemeId(localStorage.getItem('markdown-desk-document-theme') ?? DEFAULT_DOCUMENT_THEME_ID))
@@ -254,15 +253,6 @@ export function App() {
     setLinkPromptUrl('https://')
     setLinkPromptOpen(true)
   }, [mode])
-
-  const toggleAppTheme = useCallback(() => {
-    setTheme((current) => {
-      const next: Theme = current === 'dark' ? 'light' : 'dark'
-      try { localStorage.setItem('markdown-desk-theme', next) } catch { /* ignore */ }
-      void window.desktop.setTheme(next)
-      return next
-    })
-  }, [])
 
   const toggleWideEditor = useCallback(() => {
     setWideEditor((current) => {
@@ -1198,6 +1188,11 @@ export function App() {
   }, [handleFind, handleOpenSettings, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
+  const lineCount = useMemo(() => (deferredMarkdown ? deferredMarkdown.split(/\r?\n/).length : 0), [deferredMarkdown])
+  const paragraphCount = useMemo(
+    () => deferredMarkdown.split(/\r?\n\s*\r?\n/).filter((block) => block.trim().length > 0).length,
+    [deferredMarkdown],
+  )
 
   const quickOpenItems = useMemo(() => {
     const items: Array<{ key: string; label: string; sub: string; action: () => void }> = []
@@ -1240,6 +1235,19 @@ export function App() {
         '--editor-zoom': zoom,
         '--sidebar-width': `${sidebarWidth}px`,
       } as CSSProperties}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+      }}
+      onDrop={(event) => {
+        const files = Array.from(event.dataTransfer.files)
+        const mdFile = files.find((f) => /\.(md|markdown|mdown|mkdn|mkd)$/i.test(f.name))
+        if (!mdFile) return
+        const filePath = (mdFile as File & { path?: string }).path
+        if (filePath) {
+          event.preventDefault()
+          void openDocument(filePath)
+        }
+      }}
     >
       <style data-document-theme="active">{scopeDocumentThemeCss(documentThemeCss)}</style>
       <div className={`workspace-layout${resizingPanel ? ' is-resizing' : ''}`}>
@@ -1527,13 +1535,30 @@ export function App() {
               <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
               <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
               <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
-              <IconButton icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? '切换到浅色外观' : '切换到深色外观'} onClick={toggleAppTheme} active={theme === 'dark'} />
               <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
             </div>
             <span className="status-spacer" />
             <div className="status-info">
-              <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.characters.toLocaleString()} 字符</span>
-              <span title={`预计阅读约 ${readingMinutes} 分钟`}>{stats.words.toLocaleString()} 词</span>
+              <div className="word-count-wrap">
+                <button
+                  type="button"
+                  className={`status-pill-btn${wordCountOpen ? ' is-accent' : ''}`}
+                  aria-expanded={wordCountOpen}
+                  title="点击查看详细字数统计"
+                  onClick={() => setWordCountOpen((current) => !current)}
+                >
+                  {stats.words.toLocaleString()} 词
+                </button>
+                {wordCountOpen && (
+                  <div className="word-count-popover" role="dialog" aria-label="文档统计">
+                    <div className="word-count-row"><span>词数</span><strong>{stats.words.toLocaleString()}</strong></div>
+                    <div className="word-count-row"><span>字符数</span><strong>{stats.characters.toLocaleString()}</strong></div>
+                    <div className="word-count-row"><span>行数</span><strong>{lineCount.toLocaleString()}</strong></div>
+                    <div className="word-count-row"><span>段落数</span><strong>{paragraphCount.toLocaleString()}</strong></div>
+                    <div className="word-count-row"><span>预计阅读</span><strong>约 {readingMinutes} 分钟</strong></div>
+                  </div>
+                )}
+              </div>
               <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
               {Math.round(zoom * 100) !== 100 && (
                 <button
@@ -1545,16 +1570,7 @@ export function App() {
                   {Math.round(zoom * 100)}%
                 </button>
               )}
-              <button
-                type="button"
-                className="status-pill-btn"
-                title="点击切换编辑模式 (Ctrl+/)"
-                onClick={toggleMode}
-              >
-                {mode === 'source' ? 'Markdown 源码' : '所见即所得'}
-              </button>
               {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
-              <span>UTF-8</span>
             </div>
           </footer>
         </section>

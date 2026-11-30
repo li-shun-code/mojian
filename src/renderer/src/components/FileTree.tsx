@@ -157,6 +157,18 @@ function FileTreeImpl({
     setContextMenu({ x: event.clientX, y: event.clientY, items })
   }, [onNotice, onRefresh, startCreate, workspaceRoot])
 
+  const handleTrashNode = useCallback(async (node: FileNode) => {
+    const label = node.kind === 'directory' ? '文件夹' : '文档'
+    if (!window.confirm(`确定要将${label}「${node.name}」移至回收站吗？`)) return
+    try {
+      await window.desktop.trashFile(node.path)
+      onDeleteFile?.(node.path)
+      onNotice?.(`已将「${node.name}」移入回收站`)
+    } catch (err) {
+      onNotice?.(err instanceof Error ? err.message : '删除失败')
+    }
+  }, [onDeleteFile, onNotice])
+
   const handleNodeContextMenu = useCallback((event: MouseEvent, node: FileNode, depth: number) => {
     event.preventDefault()
     event.stopPropagation()
@@ -338,6 +350,8 @@ function FileTreeImpl({
           onInlineBlur={() => void submitInlineAction()}
           onToggle={onToggle}
           onSelect={onSelect}
+          onStartRename={(target) => setInlineAction({ kind: 'rename', targetPath: target.path, value: target.name })}
+          onTrashNode={handleTrashNode}
           onNodeContextMenu={handleNodeContextMenu}
         />
       ))}
@@ -368,6 +382,8 @@ type FileTreeNodeProps = {
   onInlineBlur: () => void
   onToggle: (path: string) => void
   onSelect: (path: string) => void
+  onStartRename: (node: FileNode) => void
+  onTrashNode: (node: FileNode) => Promise<void>
   onNodeContextMenu: (event: MouseEvent, node: FileNode, depth: number) => void
 }
 
@@ -383,6 +399,8 @@ function FileTreeNode({
   onInlineBlur,
   onToggle,
   onSelect,
+  onStartRename,
+  onTrashNode,
   onNodeContextMenu,
 }: FileTreeNodeProps) {
   const isDirectory = node.kind === 'directory'
@@ -411,6 +429,17 @@ function FileTreeNode({
           style={{ paddingLeft: `${12 + depth * 16}px` }}
           onClick={() => (isDirectory ? onToggle(node.path) : onSelect(node.path))}
           onContextMenu={(event) => onNodeContextMenu(event, node, depth)}
+          onKeyDown={(event) => {
+            if (event.key === 'F2') {
+              event.preventDefault()
+              event.stopPropagation()
+              onStartRename(node)
+            } else if (event.key === 'Delete') {
+              event.preventDefault()
+              event.stopPropagation()
+              void onTrashNode(node)
+            }
+          }}
           title={node.path}
         >
           {isDirectory ? (
@@ -458,6 +487,8 @@ function FileTreeNode({
               onInlineBlur={onInlineBlur}
               onToggle={onToggle}
               onSelect={onSelect}
+              onStartRename={onStartRename}
+              onTrashNode={onTrashNode}
               onNodeContextMenu={onNodeContextMenu}
             />
           ))}

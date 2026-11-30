@@ -30,8 +30,8 @@ test('renders code blocks with language badges, runs code, and opens settings mo
     // 1. Verify language badges
     const badges = page.locator('.code-lang-badge')
     await expect(badges).toHaveCount(2, { timeout: 10_000 })
-    await expect(badges.nth(0)).toHaveText('JavaScript')
-    await expect(badges.nth(1)).toHaveText('Python')
+    await expect(badges.nth(0)).toHaveValue('javascript')
+    await expect(badges.nth(1)).toHaveValue('python')
 
     // 2. Verify default light background styling
     const preElements = page.locator('.tiptap-editor pre')

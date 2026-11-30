@@ -518,7 +518,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }),
     CodeBlockLowlight.configure({ lowlight }).extend({
       addNodeView() {
-        return ({ node }) => {
+        return ({ node, getPos, editor: tiptapEditor }) => {
           if (node.attrs.language?.trim().toLowerCase() === 'mermaid') {
             return createMermaidNodeView(node, (previewData) => onOpenPreviewRef.current(previewData))
           }
@@ -544,9 +544,61 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           toolbar.className = 'code-block-toolbar'
           toolbar.setAttribute('contenteditable', 'false')
 
-          const langBadge = document.createElement('span')
-          langBadge.className = 'code-lang-badge'
-          langBadge.textContent = formatLanguage(node.attrs.language)
+          const langSelect = document.createElement('select')
+          langSelect.className = 'code-lang-badge code-lang-select'
+          langSelect.setAttribute('aria-label', '选择代码块语言')
+          langSelect.setAttribute('contenteditable', 'false')
+
+          const commonLangs = [
+            ['', 'Text'],
+            ['javascript', 'JavaScript'],
+            ['typescript', 'TypeScript'],
+            ['python', 'Python'],
+            ['rust', 'Rust'],
+            ['go', 'Go'],
+            ['java', 'Java'],
+            ['c', 'C'],
+            ['cpp', 'C++'],
+            ['html', 'HTML'],
+            ['css', 'CSS'],
+            ['json', 'JSON'],
+            ['yaml', 'YAML'],
+            ['bash', 'Bash'],
+            ['powershell', 'PowerShell'],
+            ['sql', 'SQL'],
+            ['markdown', 'Markdown'],
+            ['mermaid', 'Mermaid'],
+          ]
+          for (const [value, label] of commonLangs) {
+            const opt = document.createElement('option')
+            opt.value = value
+            opt.textContent = label
+            langSelect.append(opt)
+          }
+
+          const syncLangSelect = (lang?: string | null) => {
+            const normalized = (lang ?? '').trim().toLowerCase()
+            if (normalized && !Array.from(langSelect.options).some((o) => o.value === normalized)) {
+              const customOpt = document.createElement('option')
+              customOpt.value = normalized
+              customOpt.textContent = formatLanguage(normalized)
+              langSelect.append(customOpt)
+            }
+            langSelect.value = normalized
+          }
+          syncLangSelect(node.attrs.language)
+
+          langSelect.addEventListener('mousedown', (event) => event.stopPropagation())
+          langSelect.addEventListener('change', () => {
+            const pos = typeof getPos === 'function' ? getPos() : undefined
+            if (typeof pos !== 'number') return
+            const nextLang = langSelect.value || null
+            const tr = tiptapEditor.state.tr.setNodeMarkup(pos, undefined, {
+              ...currentNode.attrs,
+              language: nextLang,
+            })
+            tiptapEditor.view.dispatch(tr)
+          })
 
           const runButton = document.createElement('button')
           runButton.type = 'button'
@@ -573,7 +625,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             })
           })
 
-          toolbar.append(langBadge, runButton, copyButton)
+          toolbar.append(langSelect, runButton, copyButton)
           pre.append(gutter, code, toolbar)
           dom.append(pre)
 
@@ -617,7 +669,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
               if (nextNode.type !== node.type) return false
               if (nextNode.attrs.language?.trim().toLowerCase() === 'mermaid') return false
               currentNode = nextNode
-              langBadge.textContent = formatLanguage(nextNode.attrs.language)
+              syncLangSelect(nextNode.attrs.language)
               if (nextNode.eq(renderedNode)) return true
               renderedNode = nextNode
               updateLineNumbers(nextNode)
