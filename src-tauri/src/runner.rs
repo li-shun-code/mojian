@@ -118,7 +118,8 @@ pub async fn execute_code_snippet(
         };
     }
 
-    let script_path = temp_dir.join(format!("snippet.{ext}"));
+    let clean_ext = ext.trim_start_matches('.');
+    let script_path = temp_dir.join(format!("snippet.{clean_ext}"));
     let out_bin = temp_dir.join(if cfg!(windows) { "snippet.exe" } else { "snippet" });
     if let Err(e) = fs::write(&script_path, &request.code) {
         let _ = fs::remove_dir_all(&temp_dir);
@@ -133,13 +134,23 @@ pub async fn execute_code_snippet(
         };
     }
 
-    let cmd_str = tpl
-        .replace("{file}", &format!("\"{}\"", script_path.display()))
-        .replace("{out}", &format!("\"{}\"", out_bin.display()));
+    let script_str = script_path.display().to_string();
+    let out_str = out_bin.display().to_string();
+    let mut cmd_str = if tpl.contains("\"{file}\"") || tpl.contains("'{file}'") {
+        tpl.replace("{file}", &script_str)
+    } else {
+        tpl.replace("{file}", &format!("\"{script_str}\""))
+    };
+    cmd_str = if cmd_str.contains("\"{out}\"") || cmd_str.contains("'{out}'") {
+        cmd_str.replace("{out}", &out_str)
+    } else {
+        cmd_str.replace("{out}", &format!("\"{out_str}\""))
+    };
 
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = Command::new("cmd");
         c.args(["/C", &cmd_str]);
+        c.creation_flags(0x08000000);
         c
     } else {
         let mut c = Command::new("sh");
@@ -147,6 +158,7 @@ pub async fn execute_code_snippet(
         c
     };
 
+    cmd.env("PYTHONIOENCODING", "utf-8");
     if let Some(wd) = request.working_directory.as_deref() {
         if !wd.is_empty() {
             cmd.current_dir(wd);
