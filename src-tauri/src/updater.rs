@@ -410,3 +410,63 @@ impl UpdaterState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_semver_variants() {
+        assert_eq!(parse_semver("0.10.8"), (0, 10, 8));
+        assert_eq!(parse_semver("v1.2.3"), (1, 2, 3));
+        assert_eq!(parse_semver("V2.0.1-beta.1+build5"), (2, 0, 1));
+    }
+
+    #[test]
+    fn compares_newer_versions() {
+        assert!(is_newer_version("v0.10.9", "0.10.8"));
+        assert!(is_newer_version("1.0.0", "0.99.99"));
+        assert!(!is_newer_version("0.10.8", "0.10.8"));
+        assert!(!is_newer_version("0.10.7", "0.10.8"));
+    }
+
+    #[test]
+    fn picks_installer_asset_for_current_platform() {
+        let assets = vec![
+            json!({
+                "name": "Mojian_0.10.8_x64-setup.exe",
+                "browser_download_url": "https://example.com/setup.exe"
+            }),
+            json!({
+                "name": "Mojian_0.10.8_aarch64.dmg",
+                "browser_download_url": "https://example.com/mac.dmg"
+            }),
+            json!({
+                "name": "Mojian_0.10.8_amd64.AppImage",
+                "browser_download_url": "https://example.com/linux.AppImage"
+            }),
+        ];
+
+        let picked = pick_installer_asset(&assets).expect("should match current platform asset");
+        if cfg!(target_os = "windows") {
+            assert_eq!(picked.0, "Mojian_0.10.8_x64-setup.exe");
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(picked.0, "Mojian_0.10.8_aarch64.dmg");
+        } else {
+            assert_eq!(picked.0, "Mojian_0.10.8_amd64.AppImage");
+        }
+    }
+
+    #[test]
+    fn builds_fallback_asset_url() {
+        let fallback = fallback_asset_for_version("0.10.8");
+        if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
+            let (name, url) = fallback.expect("fallback asset expected on win/mac");
+            assert!(name.contains("0.10.8"));
+            assert!(url.contains("/releases/download/v0.10.8/"));
+        } else {
+            assert!(fallback.is_none());
+        }
+    }
+}

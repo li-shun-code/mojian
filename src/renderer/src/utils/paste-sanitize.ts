@@ -23,6 +23,16 @@ export function looksLikeHtml(input: string): boolean {
   return /<\s*(p|div|br|ul|ol|h[1-6]|table|strong|em|span|code|pre|blockquote|img|a)\b/i.test(input)
 }
 
+export function looksLikeMarkdown(text: string): boolean {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  return /(^|\n)\s{0,3}(#{1,6}\s+\S|[-*+]\s+\S|\d+\.\s+\S|>\s+\S|```|~~~|(\*\s*){3,}|(-\s*){3,}|(_\s*){3,}|\|.+\|)/m.test(normalized)
+    || /\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\n]+\)|`[^`\n]+`/.test(normalized)
+}
+
+export function shouldAutoLinkTarget(value: string): boolean {
+  return /^https?:\/\//i.test(value) || /^mailto:/i.test(value)
+}
+
 function normalizePlainText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')

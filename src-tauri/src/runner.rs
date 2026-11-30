@@ -118,7 +118,7 @@ pub async fn execute_code_snippet(
         };
     }
 
-    let clean_ext = ext.trim_start_matches('.');
+    let clean_ext = clean_extension(&ext);
     let script_path = temp_dir.join(format!("snippet.{clean_ext}"));
     let out_bin = temp_dir.join(if cfg!(windows) { "snippet.exe" } else { "snippet" });
     if let Err(e) = fs::write(&script_path, &request.code) {
@@ -134,18 +134,7 @@ pub async fn execute_code_snippet(
         };
     }
 
-    let script_str = script_path.display().to_string();
-    let out_str = out_bin.display().to_string();
-    let mut cmd_str = if tpl.contains("\"{file}\"") || tpl.contains("'{file}'") {
-        tpl.replace("{file}", &script_str)
-    } else {
-        tpl.replace("{file}", &format!("\"{script_str}\""))
-    };
-    cmd_str = if cmd_str.contains("\"{out}\"") || cmd_str.contains("'{out}'") {
-        cmd_str.replace("{out}", &out_str)
-    } else {
-        cmd_str.replace("{out}", &format!("\"{out_str}\""))
-    };
+    let cmd_str = build_command_string(&tpl, &script_path, &out_bin);
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
@@ -249,4 +238,64 @@ pub async fn execute_code_snippet(
     registry.remove(&request.execution_id).await;
     let _ = fs::remove_dir_all(&temp_dir);
     result
+}
+
+fn clean_extension(ext: &str) -> &str {
+    ext.trim_start_matches('.')
+}
+
+fn build_command_string(tpl: &str, script_path: &std::path::Path, out_bin: &std::path::Path) -> String {
+    let script_str = script_path.display().to_string();
+    let out_str = out_bin.display().to_string();
+    let mut cmd_str = if tpl.contains("\"{file}\"") || tpl.contains("'{file}'") {
+        tpl.replace("{file}", &script_str)
+    } else {
+        tpl.replace("{file}", &format!("\"{script_str}\""))
+    };
+    cmd_str = if cmd_str.contains("\"{out}\"") || cmd_str.contains("'{out}'") {
+        cmd_str.replace("{out}", &out_str)
+    } else {
+        cmd_str.replace("{out}", &format!("\"{out_str}\""))
+    };
+    cmd_str
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn trims_leading_dots_from_extension() {
+        assert_eq!(clean_extension(".py"), "py");
+        assert_eq!(clean_extension("..ts"), "ts");
+        assert_eq!(clean_extension("rs"), "rs");
+    }
+
+    #[test]
+    fn preserves_existing_quotes_around_file_placeholder() {
+        let script = Path::new("C:\\Temp\\snippet.py");
+        let out = Path::new("C:\\Temp\\snippet.exe");
+        let cmd = build_command_string("python -u \"{file}\"", script, out);
+        assert_eq!(cmd, "python -u \"C:\\Temp\\snippet.py\"");
+    }
+
+    #[test]
+    fn adds_quotes_when_file_placeholder_is_unquoted() {
+        let script = Path::new("/tmp/snippet.js");
+        let out = Path::new("/tmp/snippet");
+        let cmd = build_command_string("node {file}", script, out);
+        assert_eq!(cmd, "node \"/tmp/snippet.js\"");
+    }
+
+    #[test]
+    fn replaces_out_placeholder_without_double_quoting() {
+        let script = Path::new("/tmp/snippet.c");
+        let out = Path::new("/tmp/snippet");
+        let cmd = build_command_string("gcc \"{file}\" -o \"{out}\" && \"{out}\"", script, out);
+        assert_eq!(
+            cmd,
+            "gcc \"/tmp/snippet.c\" -o \"/tmp/snippet\" && \"/tmp/snippet\""
+        );
+    }
 }

@@ -202,7 +202,7 @@ pub fn list_document_versions(doc_path: &str) -> Vec<DocumentVersionSummary> {
             }
         }
     }
-    list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     list
 }
 

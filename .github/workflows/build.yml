@@ -2,8 +2,11 @@ name: Build & Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -48,6 +51,9 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
+          npm run release:check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build & Package with Tauri
         run: npm run tauri:build

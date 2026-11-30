@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "lint": "eslint . --max-warnings=0",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "release:check": "node scripts/release-check.mjs",
     "dist:win": "npm run build && electron-builder --win --publish never",
     "dist:win:publish": "npm run build && electron-builder --win --publish always",
     "dist:mac": "npm run build && electron-builder --mac --publish never",

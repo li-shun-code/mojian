@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { looksLikeHtml, sanitizePastedContent } from '../src/renderer/src/utils/paste-sanitize'
+import {
+  looksLikeHtml,
+  looksLikeMarkdown,
+  sanitizePastedContent,
+  shouldAutoLinkTarget
+} from '../src/renderer/src/utils/paste-sanitize'
 
 describe('sanitizePastedContent', () => {
   it('保留纯文本只做行尾规范化', () => {
@@ -49,5 +54,35 @@ describe('looksLikeHtml', () => {
     expect(looksLikeHtml('# 标题')).toBe(false)
     expect(looksLikeHtml('普通 *文本*')).toBe(false)
     expect(looksLikeHtml('- 列表\n- 第二项')).toBe(false)
+  })
+})
+
+describe('looksLikeMarkdown', () => {
+  it('识别标题、列表、粗体和链接等 Markdown 语法', () => {
+    expect(looksLikeMarkdown('# 标题')).toBe(true)
+    expect(looksLikeMarkdown('- 列表项\n- 第二项')).toBe(true)
+    expect(looksLikeMarkdown('包含 **加粗** 文本')).toBe(true)
+    expect(looksLikeMarkdown('查看 [文档](https://example.com)')).toBe(true)
+    expect(looksLikeMarkdown('```ts\nconst a = 1\n```')).toBe(true)
+  })
+
+  it('不把普通纯文本误判为 Markdown', () => {
+    expect(looksLikeMarkdown('这是一段普通的纯文本。')).toBe(false)
+    expect(looksLikeMarkdown('hello world')).toBe(false)
+  })
+})
+
+describe('shouldAutoLinkTarget', () => {
+  it('允许标准网页与邮件链接自动识别', () => {
+    expect(shouldAutoLinkTarget('https://example.com/docs')).toBe(true)
+    expect(shouldAutoLinkTarget('http://localhost:3000')).toBe(true)
+    expect(shouldAutoLinkTarget('mailto:user@example.com')).toBe(true)
+  })
+
+  it('阻止 CLAUDE.md / README.md 等纯文件名或片段被误识别为链接', () => {
+    expect(shouldAutoLinkTarget('CLAUDE.md')).toBe(false)
+    expect(shouldAutoLinkTarget('README.md')).toBe(false)
+    expect(shouldAutoLinkTarget('notes.txt')).toBe(false)
+    expect(shouldAutoLinkTarget('#section-1')).toBe(false)
   })
 })

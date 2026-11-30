@@ -22,7 +22,7 @@ import { toPng } from 'html-to-image'
 import { common, createLowlight } from 'lowlight'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
-import { sanitizePastedContent } from '@renderer/utils/paste-sanitize'
+import { looksLikeMarkdown, sanitizePastedContent, shouldAutoLinkTarget } from '@renderer/utils/paste-sanitize'
 import {
   Bold,
   CheckSquare,
@@ -69,12 +69,6 @@ mermaid.initialize({
     tertiaryColor: '#ffffff',
   },
 })
-
-function looksLikeMarkdown(text: string): boolean {
-  const normalized = text.replace(/\r\n?/g, '\n')
-  return /(^|\n)\s{0,3}(#{1,6}\s+\S|[-*+]\s+\S|\d+\.\s+\S|>\s+\S|```|~~~|(\*\s*){3,}|(-\s*){3,}|(_\s*){3,}|\|.+\|)/m.test(normalized)
-    || /\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\n]+\)|`[^`\n]+`/.test(normalized)
-}
 
 function getMarkdownFromClipboard(clipboardData: DataTransfer | null | undefined): string | null {
   if (!clipboardData) return null
@@ -542,7 +536,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         openOnClick: false,
         autolink: true,
         linkOnPaste: true,
-        shouldAutoLink: (value) => /^https?:\/\//i.test(value) || /^mailto:/i.test(value),
+        shouldAutoLink: (value) => shouldAutoLinkTarget(value),
       },
     }),
     CodeBlockLowlight.configure({ lowlight }).extend({
