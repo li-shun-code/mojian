@@ -147,12 +147,15 @@ pub async fn execute_code_snippet(
         cmd_str.replace("{out}", &format!("\"{out_str}\""))
     };
 
-    let mut cmd = if cfg!(target_os = "windows") {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
         let mut c = Command::new("cmd");
         c.args(["/C", &cmd_str]);
         c.creation_flags(0x08000000);
         c
-    } else {
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut cmd = {
         let mut c = Command::new("sh");
         c.args(["-c", &cmd_str]);
         c
