@@ -22,6 +22,7 @@ import { toPng } from 'html-to-image'
 import { common, createLowlight } from 'lowlight'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
+import { sanitizePastedContent } from '@renderer/utils/paste-sanitize'
 import {
   Bold,
   CheckSquare,
@@ -68,6 +69,29 @@ mermaid.initialize({
     tertiaryColor: '#ffffff',
   },
 })
+
+function looksLikeMarkdown(text: string): boolean {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  return /(^|\n)\s{0,3}(#{1,6}\s+\S|[-*+]\s+\S|\d+\.\s+\S|>\s+\S|```|~~~|(\*\s*){3,}|(-\s*){3,}|(_\s*){3,}|\|.+\|)/m.test(normalized)
+    || /\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\n]+\)|`[^`\n]+`/.test(normalized)
+}
+
+function getMarkdownFromClipboard(clipboardData: DataTransfer | null | undefined): string | null {
+  if (!clipboardData) return null
+  const plain = clipboardData.getData('text/plain')
+  const html = clipboardData.getData('text/html')
+
+  if (plain && looksLikeMarkdown(plain)) {
+    return plain.replace(/\r\n?/g, '\n')
+  }
+  if (html && html.trim()) {
+    const converted = sanitizePastedContent(html)
+    if (converted && looksLikeMarkdown(converted)) {
+      return converted
+    }
+  }
+  return null
+}
 
 function prepareSvgForPreview(svg: SVGElement): { markup: string; width: number; height: number } {
   const clone = svg.cloneNode(true) as SVGElement
@@ -514,7 +538,12 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const extensions = useMemo(() => [
     StarterKit.configure({
       codeBlock: false,
-      link: { openOnClick: false, autolink: true, linkOnPaste: true },
+      link: {
+        openOnClick: false,
+        autolink: true,
+        linkOnPaste: true,
+        shouldAutoLink: (value) => /^https?:\/\//i.test(value) || /^mailto:/i.test(value),
+      },
     }),
     CodeBlockLowlight.configure({ lowlight }).extend({
       addNodeView() {
@@ -948,7 +977,13 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                 onClick: async () => {
                   try {
                     const text = await navigator.clipboard.readText()
-                    if (text) editor?.chain().focus().insertContent(text).run()
+                    if (text) {
+                      if (looksLikeMarkdown(text) && !editor?.isActive('codeBlock')) {
+                        editor?.chain().focus().insertContent(text.replace(/\r\n?/g, '\n'), { contentType: 'markdown' }).run()
+                      } else {
+                        editor?.chain().focus().insertContent(text).run()
+                      }
+                    }
                   } catch {
                     // ignore
                   }
@@ -1023,12 +1058,25 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           onDropImageRef.current(file.path)
           return true
         },
-        paste: (_view, event) => {
+        paste: (view, event) => {
           const file = Array.from(event.clipboardData?.files ?? [])[0]
-          if (!file?.path || !file.type.startsWith('image/')) return false
-          event.preventDefault()
-          onDropImageRef.current(file.path)
-          return true
+          if (file?.path && file.type.startsWith('image/')) {
+            event.preventDefault()
+            onDropImageRef.current(file.path)
+            return true
+          }
+
+          // Inside code blocks, keep raw plain-text paste
+          const { $from } = view.state.selection
+          if ($from.parent.type.name === 'codeBlock') return false
+
+          const md = getMarkdownFromClipboard(event.clipboardData)
+          if (md && editorRef.current) {
+            event.preventDefault()
+            editorRef.current.chain().focus().insertContent(md, { contentType: 'markdown' }).run()
+            return true
+          }
+          return false
         },
       },
     },
