@@ -21,4 +21,10 @@ for (const iconPath of ['src-tauri/icons/icon.ico', 'src-tauri/icons/icon.icns']
   }
 }
 
+const capabilities = JSON.parse(fs.readFileSync('src-tauri/capabilities/default.json', 'utf8'))
+if (!capabilities.permissions?.includes('core:window:allow-close')) {
+  console.error('Missing core:window:allow-close in src-tauri/capabilities/default.json')
+  process.exit(1)
+}
+
 console.log(`release:check ok (${pkgVersion})`)

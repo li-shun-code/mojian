@@ -1123,7 +1123,11 @@ export function App() {
         }
 
         allowingClose = true
-        await getCurrentWindow().close()
+        try {
+          await getCurrentWindow().close()
+        } catch {
+          await getCurrentWindow().destroy().catch(() => undefined)
+        }
       })
     }).then((fn) => { unlistenClose = fn }).catch(() => undefined)
 
