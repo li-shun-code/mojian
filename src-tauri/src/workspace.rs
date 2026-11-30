@@ -163,7 +163,14 @@ pub fn resolve_relative_path(base_dir: &str, target: &str) -> Option<String> {
         base.join(target)
     };
     let canonical = fs::canonicalize(&candidate).ok()?;
-    Some(canonical.to_string_lossy().to_string())
+    let raw = canonical.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{stripped}"));
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        return Some(stripped.to_string());
+    }
+    Some(raw)
 }
 
 pub fn copy_asset_to_workspace(source_path: &str, workspace_root: &str) -> Result<String, String> {

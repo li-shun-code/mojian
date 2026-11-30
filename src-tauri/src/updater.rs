@@ -21,6 +21,7 @@ pub struct UpdaterState {
 struct UpdaterInner {
     state: UpdateStateRaw,
     downloaded_path: Option<PathBuf>,
+    in_flight: bool,
 }
 
 #[derive(Clone)]
@@ -158,13 +159,26 @@ impl UpdaterState {
     }
 
     async fn set_state(&self, app: &AppHandle, next: UpdateStateRaw) -> UpdateState {
-        self.inner.lock().await.state = next.clone();
+        {
+            let mut inner = self.inner.lock().await;
+            inner.state = next.clone();
+            if matches!(next.status.as_str(), "not-available" | "error" | "unsupported" | "downloaded") {
+                inner.in_flight = false;
+            }
+        }
         let public: UpdateState = next.into();
         let _ = app.emit("update-state", public.clone());
         public
     }
 
     pub async fn check_and_download(&self, app: AppHandle) -> UpdateState {
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.in_flight {
+                return inner.state.clone().into();
+            }
+            inner.in_flight = true;
+        }
         let current_version = env!("CARGO_PKG_VERSION");
         self.set_state(
             &app,
@@ -313,6 +327,18 @@ impl UpdaterState {
             let mut downloaded: u64 = 0;
             let mut last_percent: f64 = -1.0;
 
+            updater
+                .set_state(
+                    &app_clone,
+                    UpdateStateRaw {
+                        status: "downloading".to_string(),
+                        version: Some(version_clone.clone()),
+                        percent: Some(0.0),
+                        error: None,
+                    },
+                )
+                .await;
+
             while let Some(chunk) = stream.next().await {
                 match chunk {
                     Ok(bytes) => {
@@ -367,7 +393,11 @@ impl UpdaterState {
             }
 
             let _ = file.flush().await;
-            updater.inner.lock().await.downloaded_path = Some(target_path);
+            {
+                let mut inner = updater.inner.lock().await;
+                inner.downloaded_path = Some(target_path);
+                inner.in_flight = false;
+            }
             updater
                 .set_state(
                     &app_clone,
@@ -398,6 +428,7 @@ impl UpdaterState {
             std::process::Command::new(&path)
                 .spawn()
                 .map_err(|e| e.to_string())?;
+            app.exit(0);
         }
         #[cfg(target_os = "macos")]
         {
@@ -405,8 +436,10 @@ impl UpdaterState {
                 .arg(&path)
                 .spawn()
                 .map_err(|e| e.to_string())?;
+            if path.extension().and_then(|e| e.to_str()) != Some("dmg") {
+                app.exit(0);
+            }
         }
-        app.exit(0);
         Ok(())
     }
 }

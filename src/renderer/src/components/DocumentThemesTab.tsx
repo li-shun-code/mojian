@@ -64,27 +64,6 @@ export function DocumentThemesTab({ selectedThemeId, onSelectTheme }: DocumentTh
 
   return (
     <div className="settings-theme-tab">
-      <section className="settings-theme-guide" aria-labelledby="settings-theme-guide-title">
-        <div className="settings-theme-guide-header">
-          <div className="settings-theme-guide-icon" aria-hidden="true"><Palette size={17} /></div>
-          <div>
-            <h3 id="settings-theme-guide-title">自定义主题规范</h3>
-            <p>主题是单个 CSS 文件。规则在文档作用域中生效，不会改变侧栏、设置、源码编辑器或系统标题栏。</p>
-          </div>
-        </div>
-        <ul className="settings-theme-guide-rules">
-          <li>使用 <code>:scope</code> 指文档根节点，标题等子元素使用 <code>:scope h1</code>。</li>
-          <li>不要使用 <code>body</code>、<code>:root</code> 或应用界面的全局选择器。</li>
-          <li>主题会应用到可视化编辑区以及 HTML、PDF、Word 导出；使用系统已安装字体。</li>
-          <li>选择主题后会立即应用，并在下次启动时保留。</li>
-          <li>文件不超过 512 KB；不支持 <code>@import</code>、<code>url()</code> 外部资源或脚本。</li>
-        </ul>
-        <details className="settings-theme-guide-example" open>
-          <summary>查看 CSS 示例</summary>
-          <pre><code>{DOCUMENT_THEME_TEMPLATE}</code></pre>
-        </details>
-      </section>
-
       <div className="settings-theme-library">
         <div className="settings-theme-library-heading">
           <div>
@@ -110,14 +89,6 @@ export function DocumentThemesTab({ selectedThemeId, onSelectTheme }: DocumentTh
               key={theme.id}
             >
               <style>{scopeDocumentThemeCss(theme.css, `[data-theme-preview="${theme.id}"]`)}</style>
-              <div className="settings-theme-preview mojian-document tiptap-editor" data-theme-preview={theme.id}>
-                <h1>写下你的想法</h1>
-                <p>清晰的正文、<a href="#preview">链接</a>和 <code>行内代码</code>。</p>
-                <blockquote><p>让长文阅读保持舒适。</p></blockquote>
-                <ul><li>标题和段落</li><li>引用和列表</li></ul>
-                <table><tbody><tr><th>主题</th><th>预览</th></tr><tr><td>Typora</td><td>内置样式</td></tr></tbody></table>
-                <pre><code>const editor = 'Mojian'</code></pre>
-              </div>
               <button
                 type="button"
                 className="settings-theme-choice"
@@ -147,6 +118,11 @@ export function DocumentThemesTab({ selectedThemeId, onSelectTheme }: DocumentTh
                   )}
                 </span>
               </button>
+              <div className="settings-theme-preview mojian-document tiptap-editor" data-theme-preview={theme.id}>
+                <h1>写下你的想法</h1>
+                <p>清晰的正文、<a href="#preview">链接</a>和 <code>行内代码</code>。</p>
+                <blockquote><p>让长文阅读保持舒适。</p></blockquote>
+              </div>
             </div>
           ))}
         </div>
@@ -154,6 +130,23 @@ export function DocumentThemesTab({ selectedThemeId, onSelectTheme }: DocumentTh
 
       {themeError && <div className="settings-form-error" role="alert">{themeError}</div>}
       {themeNotice && <div className="settings-theme-notice" role="status">{themeNotice}</div>}
+
+      <details className="settings-theme-guide">
+        <summary className="settings-theme-guide-summary">
+          <Palette size={15} aria-hidden="true" />
+          <span>自定义 CSS 主题规范与示例</span>
+        </summary>
+        <div className="settings-theme-guide-body">
+          <p>主题是单个 CSS 文件，规则仅在文档作用域中生效，不会改变侧栏、设置或系统标题栏。</p>
+          <ul className="settings-theme-guide-rules">
+            <li>使用 <code>:scope</code> 指文档根节点，标题等子元素使用 <code>:scope h1</code>。</li>
+            <li>不要使用 <code>body</code>、<code>:root</code> 或应用界面的全局选择器。</li>
+            <li>主题会应用到可视化编辑区以及 HTML、PDF、Word 导出；使用系统已安装字体。</li>
+            <li>文件不超过 512 KB；不支持 <code>@import</code>、<code>url()</code> 外部资源或脚本。</li>
+          </ul>
+          <pre><code>{DOCUMENT_THEME_TEMPLATE}</code></pre>
+        </div>
+      </details>
     </div>
   )
 }

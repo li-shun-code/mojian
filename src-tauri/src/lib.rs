@@ -1,4 +1,3 @@
-mod ai;
 mod export;
 mod menu;
 mod runner;
@@ -7,17 +6,97 @@ mod types;
 mod updater;
 mod workspace;
 
-use ai::AiCancelRegistry;
 use runner::RunnerCancelRegistry;
 use updater::UpdaterState;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+
+#[derive(Default)]
+struct FileWatcherInner {
+    watcher: Option<RecommendedWatcher>,
+    watched_file: Option<PathBuf>,
+    suppress_until: HashMap<PathBuf, Instant>,
+}
+
+#[derive(Clone, Default)]
+struct FileWatcherState {
+    inner: Arc<Mutex<FileWatcherInner>>,
+}
+
+fn normalize_watch_key(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        path.to_path_buf()
+    }
+}
+
+impl FileWatcherState {
+    fn suppress(&self, path: &Path) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.suppress_until.insert(
+                normalize_watch_key(path),
+                Instant::now() + Duration::from_millis(1500),
+            );
+        }
+    }
+
+    fn watch(&self, app: AppHandle, target: &Path) {
+        let Some(parent) = target.parent() else {
+            return;
+        };
+        let target_buf = target.to_path_buf();
+        let target_key = normalize_watch_key(&target_buf);
+        let state_ref = self.clone();
+
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else { return };
+            if !matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
+                return;
+            }
+            if !event.paths.iter().any(|p| normalize_watch_key(p) == target_key) {
+                return;
+            }
+            if let Ok(inner) = state_ref.inner.lock() {
+                if let Some(until) = inner.suppress_until.get(&target_key) {
+                    if Instant::now() < *until {
+                        return;
+                    }
+                }
+            }
+            if let Ok(content) = fs::read_to_string(&target_buf) {
+                let _ = app.emit(
+                    "file-changed",
+                    OpenedDocument {
+                        path: target_buf.to_string_lossy().to_string(),
+                        content,
+                    },
+                );
+            }
+        });
+
+        if let Ok(mut w) = watcher {
+            if w.watch(parent, RecursiveMode::NonRecursive).is_ok() {
+                if let Ok(mut inner) = self.inner.lock() {
+                    inner.watcher = Some(w);
+                    inner.watched_file = Some(target.to_path_buf());
+                }
+            }
+        }
+    }
+}
 use types::{
-    AiRequest, AiSettings, AiSettingsInput, AppSettings, DocumentThemeSummary, DocumentVersion,
+    AppSettings, DocumentThemeSummary, DocumentVersion,
     DocumentVersionSummary, EnvStatus, ExecutionRequest, ExecutionResult, FileNode,
     ImportedDocumentTheme, OpenedDocument, RecoverySnapshot, TextSearchOptions, UpdateState,
     WorkspaceSearchResponse, WorkspaceSelection,
@@ -64,9 +143,26 @@ async fn open_markdown_dialog(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_markdown_path(app: AppHandle, path: String) -> Result<(), String> {
+fn open_markdown_path(
+    app: AppHandle,
+    watcher: State<'_, FileWatcherState>,
+    path: String,
+) -> Result<(), String> {
     let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    watcher.watch(app.clone(), Path::new(&path));
     let _ = app.emit("document-opened", OpenedDocument { path, content });
+    Ok(())
+}
+
+#[tauri::command]
+fn watch_document_path(
+    app: AppHandle,
+    watcher: State<'_, FileWatcherState>,
+    path: String,
+) -> Result<(), String> {
+    if !path.is_empty() {
+        watcher.watch(app, Path::new(&path));
+    }
     Ok(())
 }
 
@@ -102,10 +198,16 @@ fn read_markdown(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_markdown(path: String, content: String, reason: Option<String>) -> Result<(), String> {
+fn write_markdown(
+    watcher: State<'_, FileWatcherState>,
+    path: String,
+    content: String,
+    reason: Option<String>,
+) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
         let _ = fs::create_dir_all(parent);
     }
+    watcher.suppress(Path::new(&path));
     fs::write(&path, &content).map_err(|e| e.to_string())?;
     let reason_str = reason.unwrap_or_else(|| "manual".to_string());
     let _ = storage::save_document_version(&path, &content, &reason_str);
@@ -227,49 +329,6 @@ fn clear_recovery(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_ai_settings() -> AiSettings {
-    storage::to_public_settings(&storage::load_stored_settings()).ai
-}
-
-#[tauri::command]
-fn save_ai_settings(settings: AiSettingsInput) -> Result<AiSettings, String> {
-    storage::update_ai_settings(settings)
-}
-
-#[tauri::command]
-fn get_writing_memory() -> String {
-    storage::get_writing_memory()
-}
-
-#[tauri::command]
-fn save_writing_memory(memory: String) -> Result<(), String> {
-    storage::save_writing_memory(&memory)
-}
-
-#[tauri::command]
-async fn learn_writing_memory(sample: String) -> Result<String, String> {
-    ai::learn_writing_memory_from_sample(&sample).await
-}
-
-#[tauri::command]
-async fn start_ai_request(
-    app: AppHandle,
-    registry: State<'_, AiCancelRegistry>,
-    request: AiRequest,
-) -> Result<String, String> {
-    ai::run_ai_request(app, registry.inner().clone(), request).await
-}
-
-#[tauri::command]
-async fn cancel_ai_request(
-    registry: State<'_, AiCancelRegistry>,
-    request_id: String,
-) -> Result<(), String> {
-    registry.cancel(&request_id).await;
-    Ok(())
-}
-
-#[tauri::command]
 fn resolve_path(base_dir: String, target_path: String) -> Option<String> {
     workspace::resolve_relative_path(&base_dir, &target_path)
 }
@@ -288,9 +347,17 @@ fn show_in_folder(file_path: String) {
 fn rename_file(old_path: String, new_name: String) -> Result<String, String> {
     let old = Path::new(&old_path);
     let parent = old.parent().ok_or("无效路径")?;
-    let new_path = parent.join(new_name);
+    let new_path = parent.join(&new_name);
+    let same_case_insensitive = old
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&new_path.to_string_lossy());
+    if new_path.exists() && !same_case_insensitive {
+        return Err("目标名称已存在".to_string());
+    }
     fs::rename(old, &new_path).map_err(|e| e.to_string())?;
-    Ok(new_path.to_string_lossy().to_string())
+    let new_str = new_path.to_string_lossy().to_string();
+    storage::migrate_document_metadata(&old_path, &new_str);
+    Ok(new_str)
 }
 
 #[tauri::command]
@@ -312,6 +379,9 @@ fn create_file(directory_path: String, file_name: String) -> Result<String, Stri
 #[tauri::command]
 fn create_folder(directory_path: String, folder_name: String) -> Result<String, String> {
     let target = Path::new(&directory_path).join(folder_name);
+    if target.exists() {
+        return Err("文件夹已存在".to_string());
+    }
     fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     Ok(target.to_string_lossy().to_string())
 }
@@ -327,17 +397,6 @@ fn update_settings(settings: Value) -> Result<AppSettings, String> {
     if let Some(runners_val) = settings.get("runners") {
         if let Ok(runners) = serde_json::from_value(runners_val.clone()) {
             stored.runners = runners;
-        }
-    }
-    if let Some(ai_val) = settings.get("ai") {
-        if let Ok(ai_input) = serde_json::from_value::<AiSettingsInput>(ai_val.clone()) {
-            stored.ai.base_url = ai_input.base_url;
-            stored.ai.model = ai_input.model;
-            if let Some(k) = ai_input.api_key {
-                if !k.trim().is_empty() {
-                    stored.ai.api_key = k;
-                }
-            }
         }
     }
     storage::save_stored_settings(&stored)?;
@@ -430,7 +489,7 @@ pub fn run() {
     let updater_state = UpdaterState::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AiCancelRegistry::default())
+        .manage(FileWatcherState::default())
         .manage(RunnerCancelRegistry::default())
         .manage(updater_state.clone())
         .setup(move |app| {
@@ -476,6 +535,7 @@ pub fn run() {
             choose_workspace,
             open_markdown_dialog,
             open_markdown_path,
+            watch_document_path,
             list_workspace,
             search_workspace,
             open_default_apps_settings,
@@ -492,13 +552,6 @@ pub fn run() {
             write_recovery,
             read_recovery,
             clear_recovery,
-            get_ai_settings,
-            save_ai_settings,
-            get_writing_memory,
-            save_writing_memory,
-            learn_writing_memory,
-            start_ai_request,
-            cancel_ai_request,
             resolve_path,
             open_external,
             show_in_folder,

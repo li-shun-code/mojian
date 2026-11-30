@@ -93,15 +93,6 @@ pub struct AiSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AiSettingsInput {
-    pub base_url: String,
-    pub model: String,
-    #[serde(default)]
-    pub api_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StoredAiSettings {
     pub base_url: String,
     pub model: String,
@@ -186,68 +177,6 @@ pub struct ImportedDocumentTheme {
     pub id: String,
     pub name: String,
     pub css: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiMessage {
-    pub role: String,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiSelection {
-    pub text: String,
-    pub start_line: usize,
-    pub end_line: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiRequest {
-    pub request_id: String,
-    pub operation: String,
-    pub prompt: String,
-    pub document_title: String,
-    pub history: Vec<AiMessage>,
-    #[serde(default)]
-    pub document_snapshot: Option<String>,
-    #[serde(default)]
-    pub selection: Option<AiSelection>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiCitation {
-    pub id: String,
-    pub heading: String,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub snippet: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum AiStreamEvent {
-    #[serde(rename = "delta")]
-    Delta {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        text: String,
-    },
-    #[serde(rename = "done")]
-    Done {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        citations: Vec<AiCitation>,
-    },
-    #[serde(rename = "error")]
-    Error {
-        #[serde(rename = "requestId")]
-        request_id: String,
-        message: String,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

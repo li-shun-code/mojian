@@ -1,5 +1,5 @@
 use crate::types::{
-    AiSettings, AiSettingsInput, AppSettings, DocumentThemeSummary, DocumentVersion,
+    AiSettings, AppSettings, DocumentThemeSummary, DocumentVersion,
     DocumentVersionSummary, ImportedDocumentTheme, RecoverySnapshot, RunnerDefinition,
     StoredAiSettings, StoredSettings,
 };
@@ -97,32 +97,6 @@ pub fn to_public_settings(stored: &StoredSettings) -> AppSettings {
     }
 }
 
-pub fn update_ai_settings(input: AiSettingsInput) -> Result<AiSettings, String> {
-    let mut stored = load_stored_settings();
-    stored.ai.base_url = input.base_url.trim().to_string();
-    stored.ai.model = input.model.trim().to_string();
-    if let Some(key) = input.api_key {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            stored.ai.api_key = trimmed.to_string();
-        } else if key.is_empty() {
-            stored.ai.api_key.clear();
-        }
-    }
-    save_stored_settings(&stored)?;
-    Ok(to_public_settings(&stored).ai)
-}
-
-pub fn get_writing_memory() -> String {
-    let path = app_data_dir().join("writing-memory.md");
-    fs::read_to_string(path).unwrap_or_default()
-}
-
-pub fn save_writing_memory(memory: &str) -> Result<(), String> {
-    let path = app_data_dir().join("writing-memory.md");
-    fs::write(path, memory).map_err(|e| e.to_string())
-}
-
 pub fn write_recovery(snapshot: &RecoverySnapshot) -> Result<(), String> {
     let dir = app_data_dir().join("recovery");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -150,10 +124,23 @@ pub fn clear_recovery(doc_path: &str) -> Result<(), String> {
 }
 
 pub fn save_document_version(doc_path: &str, markdown: &str, reason: &str) -> Result<(), String> {
+    static VERSION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = app_data_dir().join("versions").join(hash_key(doc_path));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let ts = now_millis();
-    let id = format!("{ts}");
+
+    if reason == "auto" {
+        if let Some(latest_summary) = list_document_versions(doc_path).into_iter().next() {
+            if let Some(latest) = read_document_version(doc_path, &latest_summary.id) {
+                if latest.markdown == markdown || ts.saturating_sub(latest.created_at) < 300_000 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    let seq = VERSION_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = format!("{ts}-{seq:04}");
     let preview: String = markdown
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -182,6 +169,24 @@ pub fn save_document_version(doc_path: &str, markdown: &str, reason: &str) -> Re
         }
     }
     Ok(())
+}
+
+pub fn migrate_document_metadata(old_path: &str, new_path: &str) {
+    let old_versions = app_data_dir().join("versions").join(hash_key(old_path));
+    let new_versions = app_data_dir().join("versions").join(hash_key(new_path));
+    if old_versions.exists() && !new_versions.exists() {
+        let _ = fs::rename(&old_versions, &new_versions);
+    }
+
+    let old_recovery = app_data_dir()
+        .join("recovery")
+        .join(format!("{}.json", hash_key(old_path)));
+    let new_recovery = app_data_dir()
+        .join("recovery")
+        .join(format!("{}.json", hash_key(new_path)));
+    if old_recovery.exists() && !new_recovery.exists() {
+        let _ = fs::rename(&old_recovery, &new_recovery);
+    }
 }
 
 pub fn list_document_versions(doc_path: &str) -> Vec<DocumentVersionSummary> {

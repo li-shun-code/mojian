@@ -208,8 +208,12 @@ export async function downloadImage(
   const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
   const safeTitle = (alt.trim() || '图片').replace(/[\\/:*?"<>|]/g, '_')
 
-  if (format === 'original' || imageSrc.startsWith('data:')) {
-    const ext = format === 'jpeg' ? 'jpg' : format === 'png' ? 'png' : 'png'
+  const isSameDataUrlFormat =
+    (format === 'png' && imageSrc.startsWith('data:image/png')) ||
+    (format === 'jpeg' && (imageSrc.startsWith('data:image/jpeg') || imageSrc.startsWith('data:image/jpg')))
+
+  if (format === 'original' || isSameDataUrlFormat || typeof Image === 'undefined') {
+    const ext = format === 'jpeg' ? 'jpg' : 'png'
     const filename = `${safeTitle}_${timestamp}.${ext}`
     triggerDownload(imageSrc, filename)
     return

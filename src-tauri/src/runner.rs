@@ -64,7 +64,11 @@ fn check_binary(cmd: &str, version_arg: &str) -> EnvStatus {
 pub fn detect_all_environments() -> HashMap<String, EnvStatus> {
     let mut map = HashMap::new();
     map.insert("javascript".into(), check_binary("node", "--version"));
-    map.insert("typescript".into(), check_binary("node", "--version"));
+    let tsx = check_binary("tsx", "--version");
+    map.insert(
+        "typescript".into(),
+        if tsx.available { tsx } else { check_binary("ts-node", "--version") },
+    );
     let py = check_binary("python", "--version");
     map.insert(
         "python".into(),
@@ -72,6 +76,7 @@ pub fn detect_all_environments() -> HashMap<String, EnvStatus> {
     );
     map.insert("rust".into(), check_binary("rustc", "--version"));
     map.insert("go".into(), check_binary("go", "version"));
+    map.insert("java".into(), check_binary("java", "-version"));
     map.insert("bash".into(), check_binary("bash", "--version"));
     #[cfg(target_os = "windows")]
     map.insert("powershell".into(), check_binary("powershell", "-Command $PSVersionTable.PSVersion.ToString()"));
@@ -91,6 +96,17 @@ pub async fn execute_code_snippet(
         .find(|r| r.language.to_lowercase() == lang || r.id.to_lowercase() == lang);
 
     let (ext, tpl) = match runner {
+        Some(r) if !r.enabled => {
+            return ExecutionResult {
+                execution_id: request.execution_id,
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code: None,
+                duration_ms: 0,
+                timed_out: false,
+                error: Some(format!("{} 执行器已在设置中禁用", r.name)),
+            };
+        }
         Some(r) => (r.extension.clone(), r.command_template.clone()),
         None => {
             return ExecutionResult {
@@ -162,18 +178,24 @@ pub async fn execute_code_snippet(
 
     let result = match cmd.spawn() {
         Ok(mut child) => {
-            let mut stdout_pipe = child.stdout.take();
-            let mut stderr_pipe = child.stderr.take();
+            let stdout_pipe = child.stdout.take();
+            let stderr_pipe = child.stderr.take();
             let timeout = tokio::time::sleep(Duration::from_secs(15));
             tokio::pin!(timeout);
 
             tokio::select! {
                 _ = &mut timeout => {
-                    let _ = child.kill().await;
+                    kill_process_tree(&mut child).await;
+                    let (stdout, stderr_raw) = drain_pipes(stdout_pipe, stderr_pipe).await;
+                    let stderr = if stderr_raw.is_empty() {
+                        "执行超时（15 秒）".to_string()
+                    } else {
+                        format!("{stderr_raw}\n执行超时（15 秒）")
+                    };
                     ExecutionResult {
                         execution_id: request.execution_id.clone(),
-                        stdout: String::new(),
-                        stderr: "执行超时（15 秒）".to_string(),
+                        stdout,
+                        stderr,
                         exit_code: None,
                         duration_ms: started.elapsed().as_millis() as u64,
                         timed_out: true,
@@ -181,11 +203,17 @@ pub async fn execute_code_snippet(
                     }
                 }
                 _ = cancel_rx.changed() => {
-                    let _ = child.kill().await;
+                    kill_process_tree(&mut child).await;
+                    let (stdout, stderr_raw) = drain_pipes(stdout_pipe, stderr_pipe).await;
+                    let stderr = if stderr_raw.is_empty() {
+                        "已取消执行".to_string()
+                    } else {
+                        format!("{stderr_raw}\n已取消执行")
+                    };
                     ExecutionResult {
                         execution_id: request.execution_id.clone(),
-                        stdout: String::new(),
-                        stderr: "已取消执行".to_string(),
+                        stdout,
+                        stderr,
                         exit_code: None,
                         duration_ms: started.elapsed().as_millis() as u64,
                         timed_out: false,
@@ -193,19 +221,12 @@ pub async fn execute_code_snippet(
                     }
                 }
                 status = child.wait() => {
-                    let mut stdout_buf = Vec::new();
-                    let mut stderr_buf = Vec::new();
-                    if let Some(ref mut out) = stdout_pipe {
-                        let _ = out.read_to_end(&mut stdout_buf).await;
-                    }
-                    if let Some(ref mut err) = stderr_pipe {
-                        let _ = err.read_to_end(&mut stderr_buf).await;
-                    }
+                    let (stdout, stderr) = drain_pipes(stdout_pipe, stderr_pipe).await;
                     match status {
                         Ok(exit) => ExecutionResult {
                             execution_id: request.execution_id.clone(),
-                            stdout: String::from_utf8_lossy(&stdout_buf).to_string(),
-                            stderr: String::from_utf8_lossy(&stderr_buf).to_string(),
+                            stdout,
+                            stderr,
                             exit_code: exit.code(),
                             duration_ms: started.elapsed().as_millis() as u64,
                             timed_out: false,
@@ -240,23 +261,72 @@ pub async fn execute_code_snippet(
     result
 }
 
+fn decode_process_output(bytes: &[u8]) -> String {
+    if let Ok(utf8) = std::str::from_utf8(bytes) {
+        return utf8.to_string();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let (decoded, _, had_errors) = encoding_rs::GBK.decode(bytes);
+        if !had_errors {
+            return decoded.into_owned();
+        }
+    }
+    String::from_utf8_lossy(bytes).to_string()
+}
+
+async fn drain_pipes(
+    stdout_pipe: Option<tokio::process::ChildStdout>,
+    stderr_pipe: Option<tokio::process::ChildStderr>,
+) -> (String, String) {
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+    if let Some(mut out) = stdout_pipe {
+        let _ = tokio::time::timeout(Duration::from_millis(200), out.read_to_end(&mut stdout_buf)).await;
+    }
+    if let Some(mut err) = stderr_pipe {
+        let _ = tokio::time::timeout(Duration::from_millis(200), err.read_to_end(&mut stderr_buf)).await;
+    }
+    (decode_process_output(&stdout_buf), decode_process_output(&stderr_buf))
+}
+
+async fn kill_process_tree(child: &mut tokio::process::Child) {
+    #[cfg(target_os = "windows")]
+    if let Some(pid) = child.id() {
+        use std::os::windows::process::CommandExt;
+        let mut killer = std::process::Command::new("taskkill");
+        killer.args(["/F", "/T", "/PID", &pid.to_string()]);
+        killer.creation_flags(0x08000000);
+        let _ = killer.output();
+    }
+    let _ = child.kill().await;
+}
+
 fn clean_extension(ext: &str) -> &str {
     ext.trim_start_matches('.')
+}
+
+fn replace_placeholder(tpl: &str, token: &str, value: &str) -> String {
+    let double_quoted = format!("\"{token}\"");
+    let single_quoted = format!("'{token}'");
+    if tpl.contains(&double_quoted) || tpl.contains(&single_quoted) {
+        tpl.replace(token, value)
+    } else {
+        tpl.replace(token, &format!("\"{value}\""))
+    }
 }
 
 fn build_command_string(tpl: &str, script_path: &std::path::Path, out_bin: &std::path::Path) -> String {
     let script_str = script_path.display().to_string();
     let out_str = out_bin.display().to_string();
-    let mut cmd_str = if tpl.contains("\"{file}\"") || tpl.contains("'{file}'") {
-        tpl.replace("{file}", &script_str)
-    } else {
-        tpl.replace("{file}", &format!("\"{script_str}\""))
-    };
-    cmd_str = if cmd_str.contains("\"{out}\"") || cmd_str.contains("'{out}'") {
-        cmd_str.replace("{out}", &out_str)
-    } else {
-        cmd_str.replace("{out}", &format!("\"{out_str}\""))
-    };
+    let dir_str = script_path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    let mut cmd_str = replace_placeholder(tpl, "{file}", &script_str);
+    cmd_str = replace_placeholder(&cmd_str, "{out}", &out_str);
+    cmd_str = replace_placeholder(&cmd_str, "{bin}", &out_str);
+    cmd_str = replace_placeholder(&cmd_str, "{dir}", &dir_str);
     cmd_str
 }
 

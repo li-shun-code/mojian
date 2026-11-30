@@ -118,9 +118,10 @@ describe('welcome document', () => {
   it('contains comprehensive feature demonstrations', () => {
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('欢迎使用 Mojian')
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('```mermaid')
-    expect(WELCOME_DOCUMENT_MARKDOWN).toContain('sequenceDiagram')
+    expect(WELCOME_DOCUMENT_MARKDOWN).toContain('pie title')
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('$E = mc^2$')
-    expect(WELCOME_DOCUMENT_MARKDOWN).toContain('AI 智能创作')
+    expect(WELCOME_DOCUMENT_MARKDOWN).toContain('Word (.docx)')
+    expect(WELCOME_DOCUMENT_MARKDOWN).not.toContain('AI 智能创作')
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('快捷键')
   })
 })

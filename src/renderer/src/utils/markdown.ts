@@ -19,12 +19,16 @@ export function extractOutline(markdown: string): OutlineItem[] {
   return markdown.split(/\r?\n/).flatMap((line, index) => {
     const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
     if (fence) {
-      fenceMarker = fenceMarker === null ? fence[0] : null
+      if (fenceMarker === null) {
+        fenceMarker = fence
+      } else if (fence[0] === fenceMarker[0] && fence.length >= fenceMarker.length) {
+        fenceMarker = null
+      }
       return []
     }
     if (fenceMarker !== null) return []
 
-    const match = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
+    const match = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (!match) return []
 
     const text = match[2].replace(/[*_~`]/g, '').trim()
@@ -53,14 +57,33 @@ function toFileUrl(filePath: string): string {
   return `file:///${encodeURI(normalized.replace(/^\/+/, ''))}`
 }
 
-export function markdownForEditor(markdown: string, workspaceRoot: string): string {
-  if (!workspaceRoot) return markdown
+export function markdownForEditor(markdown: string, baseDir: string): string {
+  if (!baseDir) return markdown
 
-  return markdown.replace(/(!\[[^\]]*\]\()([^)]*?)([)])/g, (full, prefix: string, source: string, suffix: string) => {
-    if (isExternalImageSource(source)) return full
-    const absolute = `${workspaceRoot.replace(/[\\/]$/, '')}/${source}`
-    return `${prefix}${toFileUrl(absolute)}${suffix}`
-  })
+  const lines = markdown.split(/\r?\n/)
+  let fenceMarker: string | null = null
+
+  return lines
+    .map((line) => {
+      const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+      if (fence) {
+        if (fenceMarker === null) fenceMarker = fence
+        else if (fence[0] === fenceMarker[0] && fence.length >= fenceMarker.length) fenceMarker = null
+        return line
+      }
+      if (fenceMarker !== null) return line
+
+      return line.replace(/(!\[[^\]]*\]\()([^)]*?)([)])/g, (full, prefix: string, rawSource: string, suffix: string) => {
+        const trimmed = rawSource.trim()
+        const titleMatch = /^(\S+)(\s+["'][^"']*["'])$/.exec(trimmed)
+        const source = titleMatch ? titleMatch[1] : trimmed
+        const titleSuffix = titleMatch ? titleMatch[2] : ''
+        if (!source || isExternalImageSource(source)) return full
+        const absolute = `${baseDir.replace(/[\\/]$/, '')}/${source.replace(/^\.\//, '')}`
+        return `${prefix}${toFileUrl(absolute)}${titleSuffix}${suffix}`
+      })
+    })
+    .join('\n')
 }
 
 export function markdownFromEditor(markdown: string, workspaceRoot: string): string {

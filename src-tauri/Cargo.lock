@@ -2144,6 +2144,7 @@ name = "mojian"
 version = "0.10.8"
 dependencies = [
  "dirs 6.0.0",
+ "encoding_rs",
  "futures-util",
  "notify",
  "regex",

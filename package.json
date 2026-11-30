@@ -50,6 +50,7 @@
     "@tiptap/starter-kit": "3.30.5",
     "@turbodocx/html-to-docx": "^1.23.3",
     "codemirror": "^6.0.2",
+    "docx": "^9.16.2",
     "electron-updater": "^6.8.11",
     "highlight.js": "11.12.0",
     "html-to-image": "^1.11.13",

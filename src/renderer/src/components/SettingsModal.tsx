@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Info,
   Loader2,
   Palette,
@@ -12,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -79,11 +76,10 @@ function getDetectedStatus(
   runner: RunnerDefinition,
   envs: Record<string, { available: boolean; path?: string; version?: string }>
 ) {
-  const cmd =
-    RUNNER_TO_COMMAND[runner.id.toLowerCase()] ||
-    RUNNER_TO_COMMAND[runner.language.toLowerCase()] ||
-    runner.id.toLowerCase()
-  const env = envs[cmd]
+  const idKey = runner.id.toLowerCase()
+  const langKey = runner.language.toLowerCase()
+  const cmd = RUNNER_TO_COMMAND[idKey] || RUNNER_TO_COMMAND[langKey] || idKey
+  const env = envs[idKey] || envs[langKey] || envs[cmd]
 
   if (env?.available) {
     const versionPart = env.version ? ` (${env.version})` : ''
@@ -140,24 +136,11 @@ export function SettingsModal({
   const [newTemplate, setNewTemplate] = useState('')
   const [addError, setAddError] = useState('')
 
-  // AI states
-  const [aiBaseUrl, setAiBaseUrl] = useState('https://api.openai.com/v1')
-  const [aiModel, setAiModel] = useState('gpt-4o-mini')
-  const [aiApiKey, setAiApiKey] = useState('')
-  const [apiKeyConfigured, setApiKeyConfigured] = useState(false)
-  const [showApiKey, setShowApiKey] = useState(false)
-  const [testingAi, setTestingAi] = useState(false)
-  const [aiTestResult, setAiTestResult] = useState<{ success: boolean; message: string } | null>(
-    null
-  )
-  const [writingMemory, setWritingMemory] = useState('')
-  const [writingSample, setWritingSample] = useState('')
-  const [isLearningWritingMemory, setIsLearningWritingMemory] = useState(false)
-  const [writingMemoryError, setWritingMemoryError] = useState('')
-
   // Save / General modal states
   const [isSaving, setIsSaving] = useState(false)
   const [saveStatus, setSaveStatus] = useState('')
+  const saveTimerRef = useRef<number | null>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
 
   const handleDetectEnvironments = useCallback(async (force = false) => {
     setIsDetecting(true)
@@ -199,32 +182,13 @@ export function SettingsModal({
 
     setActiveTab(initialTab)
     setSaveStatus('')
-    setAiTestResult(null)
     setShowAddForm(false)
 
     void (async () => {
       try {
-        const [settings, aiSettings] = await Promise.all([
-          window.desktop.getSettings(),
-          window.desktop.getAiSettings().catch(() => null),
-        ])
-        const savedWritingMemory = await window.desktop.getWritingMemory().catch(() => '')
-        setWritingMemory(savedWritingMemory)
-        setWritingSample('')
-        setWritingMemoryError('')
-
+        const settings = await window.desktop.getSettings()
         if (settings?.runners) {
           setRunners(settings.runners)
-        }
-        if (settings?.ai) {
-          setAiBaseUrl(settings.ai.baseUrl || 'https://api.openai.com/v1')
-          setAiModel(settings.ai.model || 'gpt-4o-mini')
-          setApiKeyConfigured(Boolean(settings.ai.apiKeyConfigured))
-        }
-        if (aiSettings) {
-          if (aiSettings.baseUrl) setAiBaseUrl(aiSettings.baseUrl)
-          if (aiSettings.model) setAiModel(aiSettings.model)
-          setApiKeyConfigured(aiSettings.apiKeyConfigured)
         }
       } catch (err) {
         console.error('Failed to load settings:', err)
@@ -247,6 +211,14 @@ export function SettingsModal({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [open, onClose])
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current)
+      }
+    }
+  }, [])
 
   if (!open) return null
 
@@ -378,135 +350,19 @@ export function SettingsModal({
     setShowAddForm(false)
   }
 
-  const handleTestAiConnection = async () => {
-    if (!aiModel.trim()) {
-      setAiTestResult({ success: false, message: '请填写模型名称（例如 gpt-4o-mini）' })
-      return
-    }
-    if (!apiKeyConfigured && !aiApiKey.trim()) {
-      setAiTestResult({ success: false, message: '请先输入 API Key' })
-      return
-    }
-
-    setTestingAi(true)
-    setAiTestResult(null)
-
-    const testId = `test-ai-${Date.now()}`
-    let finished = false
-    let unsubscribe: (() => void) | null = null
-
-    const timeoutTimer = setTimeout(() => {
-      if (!finished) {
-        finished = true
-        unsubscribe?.()
-        window.desktop.cancelAiRequest(testId).catch(() => {})
-        setAiTestResult({ success: false, message: '连接超时（15秒无响应）' })
-        setTestingAi(false)
-      }
-    }, 15000)
-
-    unsubscribe = window.desktop.onAiStream((event) => {
-      if (event.requestId !== testId || finished) return
-
-      if (event.type === 'delta' || event.type === 'done') {
-        finished = true
-        clearTimeout(timeoutTimer)
-        unsubscribe?.()
-        window.desktop.cancelAiRequest(testId).catch(() => {})
-        setAiTestResult({ success: true, message: '连接测试成功！模型响应正常。' })
-        setTestingAi(false)
-      } else if (event.type === 'error') {
-        finished = true
-        clearTimeout(timeoutTimer)
-        unsubscribe?.()
-        setAiTestResult({ success: false, message: event.message || '连接失败' })
-        setTestingAi(false)
-      }
-    })
-
-    try {
-      const saved = await window.desktop.saveAiSettings({
-        baseUrl: aiBaseUrl.trim(),
-        model: aiModel.trim(),
-        ...(aiApiKey.trim() ? { apiKey: aiApiKey.trim() } : {}),
-      })
-      setApiKeyConfigured(saved.apiKeyConfigured)
-      if (aiApiKey.trim()) {
-        setAiApiKey('')
-      }
-
-      await window.desktop.startAiRequest({
-        requestId: testId,
-        operation: 'qa',
-        prompt: 'ping',
-        documentTitle: 'ConnectionTest',
-        history: [],
-        documentSnapshot: '',
-      })
-    } catch (err) {
-      if (!finished) {
-        finished = true
-        clearTimeout(timeoutTimer)
-        unsubscribe?.()
-        const msg = err instanceof Error ? err.message : String(err)
-        setAiTestResult({ success: false, message: `连接失败: ${msg}` })
-        setTestingAi(false)
-      }
-    }
-  }
-
-  const handleClearApiKey = async () => {
-    try {
-      const saved = await window.desktop.saveAiSettings({
-        baseUrl: aiBaseUrl.trim(),
-        model: aiModel.trim() || 'default',
-        apiKey: '',
-      })
-      setApiKeyConfigured(saved.apiKeyConfigured)
-      setAiApiKey('')
-      setAiTestResult({ success: true, message: 'API Key 已从安全凭据存储中清除' })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setAiTestResult({ success: false, message: `清除失败: ${msg}` })
-    }
-  }
-
   const handleSaveSettings = async () => {
     setIsSaving(true)
     setSaveStatus('')
     try {
-      let currentApiKeyConfigured = apiKeyConfigured
-      if (aiApiKey.trim()) {
-        const savedAi = await window.desktop.saveAiSettings({
-          baseUrl: aiBaseUrl.trim(),
-          model: aiModel.trim(),
-          apiKey: aiApiKey.trim(),
-        })
-        currentApiKeyConfigured = savedAi.apiKeyConfigured
-        setApiKeyConfigured(currentApiKeyConfigured)
-        setAiApiKey('')
-      } else if (aiBaseUrl.trim() || aiModel.trim()) {
-        await window.desktop
-          .saveAiSettings({
-            baseUrl: aiBaseUrl.trim(),
-            model: aiModel.trim(),
-          })
-          .catch(() => {})
-      }
-
       const updated = await window.desktop.updateSettings({
         runners,
-        ai: {
-          baseUrl: aiBaseUrl.trim(),
-          model: aiModel.trim(),
-          apiKeyConfigured: currentApiKeyConfigured,
-        },
       })
-      await window.desktop.saveWritingMemory(writingMemory)
 
       setSaveStatus('设置已成功保存！')
       onSettingsSaved?.(updated)
-      setTimeout(() => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null
         onClose()
       }, 400)
     } catch (err) {
@@ -517,37 +373,38 @@ export function SettingsModal({
     }
   }
 
-  const handleLearnWritingMemory = async () => {
-    if (!writingSample.trim() || isLearningWritingMemory) return
-    setIsLearningWritingMemory(true)
-    setWritingMemoryError('')
-    try {
-      const learned = await window.desktop.learnWritingMemory(writingSample)
-      setWritingMemory(learned)
-      setWritingSample('')
-      setSaveStatus('已提炼偏好并保存到本机写作记忆')
-    } catch (err) {
-      setWritingMemoryError(err instanceof Error ? err.message : '提炼写作偏好失败')
-    } finally {
-      setIsLearningWritingMemory(false)
-    }
-  }
-
   return (
     <div
       className="settings-modal-overlay"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose()
         }
       }}
     >
       <div
+        ref={cardRef}
         className="settings-modal-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        onClick={(e) => e.stopPropagation()}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab' || !cardRef.current) return
+          const focusables = cardRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+          if (focusables.length === 0) return
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault()
+            last.focus()
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }}
       >
         <div className="settings-modal-header">
           <div className="settings-modal-title" id="settings-modal-title">
@@ -808,172 +665,6 @@ export function SettingsModal({
             </div>
           )}
 
-          {activeTab === 'ai' && (
-            <div className="settings-ai-form">
-              <p className="settings-section-desc">
-                配置兼容 OpenAI 规范的 API 接口，支持 DeepSeek、OpenAI、Kimi
-                (Moonshot)、通义千问等模型服务。
-              </p>
-
-              <div className="settings-ai-field">
-                <label htmlFor="settings-ai-baseurl">
-                  <span>API 端点 (Base URL)</span>
-                </label>
-                <input
-                  id="settings-ai-baseurl"
-                  type="url"
-                  className="settings-input"
-                  value={aiBaseUrl}
-                  onChange={(e) => setAiBaseUrl(e.target.value)}
-                  placeholder="https://api.openai.com/v1"
-                  spellCheck={false}
-                />
-                <span className="settings-hint">
-                  例如 https://api.deepseek.com/v1 或 https://api.openai.com/v1
-                </span>
-              </div>
-
-              <div className="settings-ai-field">
-                <label htmlFor="settings-ai-model">
-                  <span>模型名称 (Model)</span>
-                </label>
-                <input
-                  id="settings-ai-model"
-                  type="text"
-                  className="settings-input"
-                  value={aiModel}
-                  onChange={(e) => setAiModel(e.target.value)}
-                  placeholder="例如 deepseek-chat 或 gpt-4o-mini"
-                  spellCheck={false}
-                />
-                <span className="settings-hint">服务商提供的模型标识符</span>
-              </div>
-
-              <div className="settings-ai-field">
-                <div className="settings-field-header">
-                  <label htmlFor="settings-ai-apikey">
-                    <span>API Key</span>
-                  </label>
-                  {apiKeyConfigured && (
-                    <span className="settings-key-badge">
-                      <CheckCircle2 size={12} strokeWidth={2} aria-hidden="true" />
-                      <span>已安全存储</span>
-                    </span>
-                  )}
-                </div>
-                <div className="settings-input-with-actions">
-                  <input
-                    id="settings-ai-apikey"
-                    type={showApiKey ? 'text' : 'password'}
-                    className="settings-input"
-                    value={aiApiKey}
-                    onChange={(e) => setAiApiKey(e.target.value)}
-                    placeholder={
-                      apiKeyConfigured ? '已加密保存，留空保持不变' : '输入 API Key (如 sk-...)'
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                  <button
-                    type="button"
-                    className="settings-input-action-btn"
-                    onClick={() => setShowApiKey((v) => !v)}
-                    title={showApiKey ? '隐藏密钥' : '显示密钥'}
-                  >
-                    {showApiKey ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-                <div className="settings-field-sub-actions">
-                  <span className="settings-hint">
-                    密钥由 Windows DPAPI 系统底层加密安全存储，不会以明文保存。
-                  </span>
-                  {apiKeyConfigured && (
-                    <button
-                      type="button"
-                      className="settings-text-btn is-danger"
-                      onClick={() => void handleClearApiKey()}
-                    >
-                      清除已存密钥
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="settings-ai-test-section">
-                <button
-                  type="button"
-                  className="settings-modal-btn settings-test-ai-btn"
-                  onClick={() => void handleTestAiConnection()}
-                  disabled={testingAi}
-                >
-                  {testingAi ? (
-                    <Loader2 size={14} className="settings-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles size={14} aria-hidden="true" />
-                  )}
-                  <span>{testingAi ? '正在测试连接…' : '测试连接'}</span>
-                </button>
-
-                {aiTestResult && (
-                  <div
-                    className={`settings-ai-test-result ${aiTestResult.success ? 'is-success' : 'is-error'}`}
-                  >
-                    {aiTestResult.success ? (
-                      <CheckCircle2 size={15} strokeWidth={2} aria-hidden="true" />
-                    ) : (
-                      <AlertTriangle size={15} strokeWidth={2} aria-hidden="true" />
-                    )}
-                    <span>{aiTestResult.message}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'writing' && (
-            <div className="settings-writing-tab">
-              <div className="settings-writing-intro">
-                <h3>让 AI 熟悉你的写作方式</h3>
-                <p>粘贴一段有代表性的范文，AI 会提炼语气、句式和排版偏好，并自动保存到本机记忆文件。</p>
-                <p className="settings-writing-privacy">范文会发送给当前配置的 AI 模型进行分析；只保存提炼出的偏好，不保存范文原文。</p>
-              </div>
-              <label className="settings-writing-field" htmlFor="settings-writing-sample">
-                <span>范文</span>
-                <textarea
-                  id="settings-writing-sample"
-                  value={writingSample}
-                  onChange={(event) => setWritingSample(event.target.value)}
-                  placeholder="粘贴一段你满意的文章或文档片段…"
-                  rows={7}
-                />
-              </label>
-              {writingMemoryError && <div className="settings-form-error">{writingMemoryError}</div>}
-              <div className="settings-writing-actions">
-                <button
-                  type="button"
-                  className="settings-modal-btn is-primary"
-                  onClick={() => void handleLearnWritingMemory()}
-                  disabled={isLearningWritingMemory || !writingSample.trim()}
-                >
-                  {isLearningWritingMemory ? <Loader2 size={14} className="settings-spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-                  <span>{isLearningWritingMemory ? '正在分析范文…' : '提炼并保存偏好'}</span>
-                </button>
-                <span>提炼出的偏好会自动用于后续写作与改写请求。</span>
-              </div>
-              <label className="settings-writing-field" htmlFor="settings-writing-memory">
-                <span>已保存的写作偏好</span>
-                <textarea
-                  id="settings-writing-memory"
-                  value={writingMemory}
-                  onChange={(event) => setWritingMemory(event.target.value)}
-                  placeholder="提炼出的写作偏好会显示在这里，也可以手动调整。"
-                  rows={8}
-                />
-                <small>手动调整后，点击窗口底部的“保存设置”写入记忆文件。</small>
-              </label>
-            </div>
-          )}
-
           {activeTab === 'theme' && (
             <DocumentThemesTab
               selectedThemeId={documentThemeId}
@@ -1071,10 +762,10 @@ export function SettingsModal({
           <div className="settings-modal-status">
             {activeTab === 'theme'
               ? <span className="settings-save-status">主题选择会立即应用并自动保存。</span>
-              : saveStatus && <span className="settings-save-status">{saveStatus}</span>}
+              : activeTab === 'runners' && saveStatus && <span className="settings-save-status">{saveStatus}</span>}
           </div>
           <div className="settings-modal-footer-actions">
-            {activeTab === 'theme' ? (
+            {activeTab === 'theme' || activeTab === 'about' ? (
               <button type="button" className="settings-modal-btn is-primary" onClick={onClose}>
                 完成
               </button>

@@ -1,5 +1,6 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
+import { EditorState } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
 import { Markdown } from '@tiptap/markdown'
 import StarterKit from '@tiptap/starter-kit'
@@ -52,23 +53,58 @@ import {
   Workflow,
 } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
-import type { AiOperation, AiSelection, MarkdownMode } from '@shared/types'
+import type { AiSelection, MarkdownMode } from '@shared/types'
 import { markdownForEditor, markdownFromEditor } from '@renderer/utils/markdown'
 import { findTextMatches, getSearchPatternError, replaceTextMatch, type TextSearchMatch, type TextSearchOptions } from '@shared/text-search'
 
-mermaid.initialize({
-  startOnLoad: false,
-  securityLevel: 'strict',
-  theme: 'base',
-  themeVariables: {
-    primaryColor: '#edf4fa',
-    primaryTextColor: '#27313a',
-    primaryBorderColor: '#4b83b4',
-    lineColor: '#61707e',
-    secondaryColor: '#f7f7f7',
-    tertiaryColor: '#ffffff',
-  },
-})
+function isDarkUiActive(): boolean {
+  return document.querySelector('.app-shell')?.classList.contains('theme-dark') ?? false
+}
+
+function initializeMermaidForTheme(isDark: boolean): void {
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: isDark ? 'dark' : 'base',
+    themeVariables: isDark
+      ? {
+          primaryColor: '#2d3748',
+          primaryTextColor: '#e5e7eb',
+          primaryBorderColor: '#60a5fa',
+          lineColor: '#94a3b8',
+          secondaryColor: '#374151',
+          tertiaryColor: '#1f2937',
+          pie1: '#60a5fa',
+          pie2: '#34d399',
+          pie3: '#fbbf24',
+          pie4: '#f472b6',
+          pie5: '#a78bfa',
+          pie6: '#fb7185',
+          pieTitleTextColor: '#f3f4f6',
+          pieSectionTextColor: '#111827',
+          pieLegendTextColor: '#e5e7eb',
+        }
+      : {
+          primaryColor: '#edf4fa',
+          primaryTextColor: '#1f2937',
+          primaryBorderColor: '#4b83b4',
+          lineColor: '#61707e',
+          secondaryColor: '#e0f2fe',
+          tertiaryColor: '#f8fafc',
+          pie1: '#3b82f6',
+          pie2: '#10b981',
+          pie3: '#f59e0b',
+          pie4: '#ec4899',
+          pie5: '#8b5cf6',
+          pie6: '#06b6d4',
+          pieTitleTextColor: '#1f2937',
+          pieSectionTextColor: '#ffffff',
+          pieLegendTextColor: '#374151',
+        },
+  })
+}
+
+initializeMermaidForTheme(false)
 
 function getMarkdownFromClipboard(clipboardData: DataTransfer | null | undefined): string | null {
   if (!clipboardData) return null
@@ -121,7 +157,7 @@ export type EditorCommands = {
   focus: () => void
   loadMarkdown: (markdown: string) => void
   getHtml: () => string
-  getHtmlForExport: () => Promise<string>
+  getHtmlForExport: (forceLight?: boolean) => Promise<string>
   getHtmlForDocx: () => Promise<string>
   toggleBold: () => void
   toggleItalic: () => void
@@ -163,7 +199,6 @@ type MarkdownEditorProps = {
   workspaceRoot: string
   /** 当前文档标识：变化时读取/记录该文档的阅读滚动位置（null 表示未打开文件） */
   scrollPositionKey?: string | null
-  enableInputRules: boolean
   enableTypewriter: boolean
   focusMode?: boolean
   onMarkdownChange: (markdown: string) => void
@@ -172,7 +207,6 @@ type MarkdownEditorProps = {
   onDropImage: (sourcePath: string) => void
   onOpenPreview: (preview: EditorPreview) => void
   onNavigateLink?: (href: string) => void
-  onTriggerAiAction?: (operation: AiOperation, selectedText: string) => void
   onRunCode?: (language: string, code: string, workingDirectory?: string) => void
 }
 
@@ -182,6 +216,9 @@ function selectSourceLine(source: HTMLTextAreaElement, line: number) {
   const start = lines.slice(0, safeLine - 1).reduce((total, item) => total + item.length + 1, 0)
   source.focus()
   source.setSelectionRange(start, start + (lines[safeLine - 1]?.length ?? 0))
+  const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
+  const targetTop = Math.max(0, (safeLine - 1) * lineHeight - source.clientHeight / 3)
+  source.scrollTop = targetTop
 }
 
 type EditorSearchMatch = TextSearchMatch & { from: number; to: number }
@@ -462,6 +499,7 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
 
     preview.className = 'mermaid-preview is-loading'
     preview.textContent = '正在渲染流程图…'
+    initializeMermaidForTheme(isDarkUiActive())
     void mermaid.render(`mermaid-diagram-${++mermaidDiagramId}`, definition).then(({ svg, bindFunctions }) => {
       if (currentVersion !== renderVersion) return
       preview.className = 'mermaid-preview'
@@ -478,6 +516,18 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
   dom.append(toolbar, preview, source)
   renderPreview(node)
 
+  const appShell = document.querySelector('.app-shell')
+  let lastDark = isDarkUiActive()
+  const themeObserver = appShell
+    ? new MutationObserver(() => {
+        const nextDark = isDarkUiActive()
+        if (nextDark === lastDark) return
+        lastDark = nextDark
+        renderPreview(renderedNode)
+      })
+    : null
+  themeObserver?.observe(appShell!, { attributes: true, attributeFilter: ['class'] })
+
   return {
     dom,
     contentDOM: source,
@@ -491,6 +541,7 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
     },
     destroy: () => {
       // 文档切换/节点销毁时作废进行中的 mermaid 渲染，避免在已分离 DOM 上继续写入
+      themeObserver?.disconnect()
       renderVersion += 1
     },
     ignoreMutation: (mutation: MutationRecord) => {
@@ -501,12 +552,14 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
 }
 
 const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(function MarkdownEditor(
-  { markdown, mode, workspaceRoot, scrollPositionKey, enableTypewriter = false, focusMode = false, onMarkdownChange, onSourceChange, onCursorChange, onDropImage, onOpenPreview, onNavigateLink, onTriggerAiAction, onRunCode },
+  { markdown, mode, workspaceRoot, scrollPositionKey, enableTypewriter = false, focusMode = false, onMarkdownChange, onSourceChange, onCursorChange, onDropImage, onOpenPreview, onNavigateLink, onRunCode },
   ref,
 ) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const sourceRef = useRef<HTMLTextAreaElement>(null)
   const sourceGutterRef = useRef<HTMLDivElement>(null)
+  const tiptapEditorRef = useRef<Editor | null>(null)
+  const cancelScrollRestoreRef = useRef<(() => void) | null>(null)
   const cursorFrameRef = useRef<number | null>(null)
   const lastEditorMarkdownRef = useRef(markdown)
   const onMarkdownChangeRef = useRef(onMarkdownChange)
@@ -514,7 +567,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const onDropImageRef = useRef(onDropImage)
   const onOpenPreviewRef = useRef(onOpenPreview)
   const onNavigateLinkRef = useRef(onNavigateLink)
-  const onTriggerAiActionRef = useRef(onTriggerAiAction)
   const onRunCodeRef = useRef(onRunCode)
   const workspaceRootRef = useRef(workspaceRoot)
   onMarkdownChangeRef.current = onMarkdownChange
@@ -522,7 +574,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   onDropImageRef.current = onDropImage
   onOpenPreviewRef.current = onOpenPreview
   onNavigateLinkRef.current = onNavigateLink
-  onTriggerAiActionRef.current = onTriggerAiAction
   onRunCodeRef.current = onRunCode
   workspaceRootRef.current = workspaceRoot
   const scrollPositionKeyRef = useRef(scrollPositionKey)
@@ -975,7 +1026,10 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                       if (looksLikeMarkdown(text) && !editor?.isActive('codeBlock')) {
                         editor?.chain().focus().insertContent(text.replace(/\r\n?/g, '\n'), { contentType: 'markdown' }).run()
                       } else {
-                        editor?.chain().focus().insertContent(text).run()
+                        editor?.chain().focus().command(({ tr, dispatch }) => {
+                          if (dispatch) tr.insertText(text)
+                          return true
+                        }).run()
                       }
                     }
                   } catch {
@@ -1001,12 +1055,12 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                 id: 'insert-mermaid',
                 label: '插入流程图 (Mermaid)',
                 icon: <Workflow size={14} />,
-                onClick: () => editor?.chain().focus().insertContent('\n```mermaid\ngraph TD\n  A[开始] --> B(处理步骤)\n  B --> C{是否完成}\n  C -->|是| D[结束]\n  C -->|否| B\n```\n').run(),
+                onClick: () => editor?.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B(处理步骤)\n  B --> C{是否完成}\n  C -->|是| D[结束]\n  C -->|否| B').run(),
               },
               {
                 id: 'insert-math',
                 label: '插入数学公式 (KaTeX)',
-                onClick: () => editor?.chain().focus().insertContent('$$\nE = mc^2\n$$\n').run(),
+                onClick: () => editor?.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run(),
               },
               {
                 id: 'insert-hr',
@@ -1054,9 +1108,20 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         },
         paste: (view, event) => {
           const file = Array.from(event.clipboardData?.files ?? [])[0]
-          if (file?.path && file.type.startsWith('image/')) {
+          if (file && file.type.startsWith('image/')) {
             event.preventDefault()
-            onDropImageRef.current(file.path)
+            if (file.path) {
+              onDropImageRef.current(file.path)
+            } else {
+              const reader = new FileReader()
+              reader.onload = () => {
+                const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+                if (dataUrl) {
+                  tiptapEditorRef.current?.chain().focus().setImage({ src: dataUrl, alt: file.name || 'image' }).run()
+                }
+              }
+              reader.readAsDataURL(file)
+            }
             return true
           }
 
@@ -1065,9 +1130,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           if ($from.parent.type.name === 'codeBlock') return false
 
           const md = getMarkdownFromClipboard(event.clipboardData)
-          if (md && editorRef.current) {
+          if (md && tiptapEditorRef.current) {
             event.preventDefault()
-            editorRef.current.chain().focus().insertContent(md, { contentType: 'markdown' }).run()
+            tiptapEditorRef.current.chain().focus().insertContent(md, { contentType: 'markdown' }).run()
             return true
           }
           return false
@@ -1090,6 +1155,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       })
     },
   })
+
+  tiptapEditorRef.current = editor
 
   const getScrollTarget = useCallback((): HTMLElement | null => {
     if (!scrollPositionKeyRef.current) return null
@@ -1134,6 +1201,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     if (source) {
       source.focus()
       source.setSelectionRange(match.from, match.to)
+      const matchLine = source.value.slice(0, match.from).split('\n').length
+      const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
+      source.scrollTop = Math.max(0, (matchLine - 1) * lineHeight - source.clientHeight / 3)
     } else {
       editor?.chain().setTextSelection({ from: match.from, to: match.to }).scrollIntoView().focus().run()
     }
@@ -1384,6 +1454,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   useEffect(() => {
     if (!slashState || filteredSlashCommands.length === 0) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'ArrowDown') {
         event.preventDefault()
         setSlashState((cur) => cur ? { ...cur, index: (cur.index + 1) % filteredSlashCommands.length } : null)
@@ -1441,6 +1512,18 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
     let cancelled = false
     const timers: number[] = []
+    const cancelRestore = () => {
+      cancelled = true
+      timers.forEach((timer) => window.clearTimeout(timer))
+    }
+    cancelScrollRestoreRef.current = cancelRestore
+
+    const targetEl = getScrollTarget()
+    const onUserInteract = () => cancelRestore()
+    targetEl?.addEventListener('wheel', onUserInteract, { passive: true, once: true })
+    targetEl?.addEventListener('touchstart', onUserInteract, { passive: true, once: true })
+    window.addEventListener('keydown', onUserInteract, { passive: true, once: true })
+
     const apply = () => {
       if (cancelled) return
       const target = getScrollTarget()
@@ -1457,8 +1540,11 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       timers.push(window.setTimeout(apply, delay))
     })
     return () => {
-      cancelled = true
-      timers.forEach((timer) => window.clearTimeout(timer))
+      cancelRestore()
+      cancelScrollRestoreRef.current = null
+      targetEl?.removeEventListener('wheel', onUserInteract)
+      targetEl?.removeEventListener('touchstart', onUserInteract)
+      window.removeEventListener('keydown', onUserInteract)
     }
   }, [scrollPositionKey, getScrollTarget])
 
@@ -1471,12 +1557,17 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   }, [mode])
 
   useEffect(() => {
-    const closeMenu = () => setContextMenu(null)
-    window.addEventListener('resize', closeMenu)
-    window.addEventListener('scroll', closeMenu, true)
+    const closeFloating = () => {
+      setContextMenu(null)
+      setBubbleState(null)
+      setSlashState(null)
+      setTableBarPos(null)
+    }
+    window.addEventListener('resize', closeFloating)
+    window.addEventListener('scroll', closeFloating, true)
     return () => {
-      window.removeEventListener('resize', closeMenu)
-      window.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('resize', closeFloating)
+      window.removeEventListener('scroll', closeFloating, true)
     }
   }, [])
 
@@ -1485,6 +1576,13 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     if (lastEditorMarkdownRef.current === markdown) return
     try {
       editor.commands.setContent(markdownForEditor(markdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
+      // Reset ProseMirror undo history when loading a different document so Ctrl+Z cannot leak across tabs
+      const freshState = EditorState.create({
+        schema: editor.state.schema,
+        plugins: editor.state.plugins,
+        doc: editor.state.doc,
+      })
+      editor.view.updateState(freshState)
       lastEditorMarkdownRef.current = markdown
     } catch (error) {
       // 切换文档/载入内容解析失败：保留旧文档，避免渲染进程处于不一致状态；同时上报以便排查
@@ -1496,14 +1594,20 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
   }, [editor, markdown, mode, workspaceRoot])
 
-  const getHtmlForExport = useCallback(async () => {
+  const getHtmlForExport = useCallback(async (forceLight = false) => {
+    const useDark = !forceLight && isDarkUiActive()
+    const wrapper = document.createElement('div')
+    wrapper.className = useDark ? 'app-shell theme-dark' : 'app-shell'
+    wrapper.style.cssText = 'position:fixed;left:-100000px;top:0;width:880px;height:auto;overflow:visible;'
     const container = document.createElement('div')
     container.className = 'tiptap-editor docx-export-snapshot mojian-document'
-    container.style.cssText = 'position:fixed;left:-100000px;top:0;width:880px;min-height:0;padding:48px;box-sizing:border-box;'
+    container.style.cssText = `width:880px;min-height:0;padding:48px;box-sizing:border-box;background:${useDark ? '#1e222a' : '#ffffff'};color:${useDark ? '#e5e7eb' : '#1f2937'};`
     container.innerHTML = editor?.getHTML() ?? ''
-    document.body.append(container)
+    wrapper.append(container)
+    document.body.append(wrapper)
 
     try {
+      initializeMermaidForTheme(useDark)
       const mermaidBlocks = Array.from(container.querySelectorAll('pre > code.language-mermaid'))
       for (const code of mermaidBlocks) {
         try {
@@ -1517,10 +1621,28 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         }
       }
 
+      const localImages = Array.from(container.querySelectorAll<HTMLImageElement>('img[src^="file://"]'))
+      for (const imgEl of localImages) {
+        try {
+          const resp = await fetch(imgEl.src)
+          if (!resp.ok) continue
+          const blob = await resp.blob()
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result ?? ''))
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(blob)
+          })
+          if (dataUrl) imgEl.src = dataUrl
+        } catch {
+          // Keep original src if local file cannot be fetched.
+        }
+      }
+
       await renderMathForExport(container)
       return container.innerHTML
     } finally {
-      container.remove()
+      wrapper.remove()
     }
   }, [editor])
 
@@ -1528,7 +1650,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     const snapshot = document.createElement('div')
     snapshot.className = 'tiptap-editor docx-export-snapshot mojian-document'
     snapshot.style.cssText = 'position:fixed;left:-100000px;top:0;width:880px;min-height:0;padding:48px;box-sizing:border-box;'
-    snapshot.innerHTML = await getHtmlForExport()
+    snapshot.innerHTML = await getHtmlForExport(true)
     document.body.append(snapshot)
 
     try {
@@ -1571,7 +1693,13 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     },
     loadMarkdown: (nextMarkdown) => {
       lastEditorMarkdownRef.current = nextMarkdown
-      editor?.commands.setContent(markdownForEditor(nextMarkdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
+      if (!editor) return
+      editor.commands.setContent(markdownForEditor(nextMarkdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
+      editor.view.updateState(EditorState.create({
+        schema: editor.state.schema,
+        plugins: editor.state.plugins,
+        doc: editor.state.doc,
+      }))
     },
     getHtml: () => editor?.getHTML() ?? '',
     getHtmlForExport,
@@ -1647,6 +1775,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       editor?.chain().focus().selectAll().insertContent(replacement, { contentType: 'markdown' }).run()
     },
     selectLine: (line) => {
+      cancelScrollRestoreRef.current?.()
       if (mode === 'source') {
         const source = sourceRef.current
         if (!source) return
@@ -1658,16 +1787,17 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       let targetPosition = editor.state.doc.content.size
       let targetElement: HTMLElement | null = null
       editor.state.doc.descendants((node, position) => {
+        if (!node.isTextblock) return true
         if (currentLine >= line) {
-          targetPosition = position
+          targetPosition = position + 1
           const domNode = editor.view.nodeDOM(position)
           targetElement = domNode instanceof HTMLElement ? domNode : domNode?.parentElement instanceof HTMLElement ? domNode.parentElement : null
           return false
         }
         currentLine += Math.max(1, node.textContent.split('\n').length)
-        return true
+        return false
       })
-      editor.commands.setTextSelection(Math.min(targetPosition + 1, editor.state.doc.content.size))
+      editor.commands.setTextSelection(Math.min(targetPosition, editor.state.doc.content.size))
       editor.commands.focus()
       window.requestAnimationFrame(() => {
         targetElement?.scrollIntoView({
@@ -1784,7 +1914,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           value={markdown}
           aria-label="Markdown 源码编辑器"
           spellCheck="false"
-          wrap="off"
+          wrap="soft"
           onChange={(event) => onSourceChange(event.target.value)}
           onScroll={(event) => {
             if (sourceGutterRef.current) sourceGutterRef.current.scrollTop = event.currentTarget.scrollTop

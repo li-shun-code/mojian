@@ -35,6 +35,7 @@ import {
   markdownFromEditor,
 } from '@renderer/utils/markdown'
 import type { OutlineItem } from '@renderer/utils/markdown'
+import { buildDocxBase64FromHtml } from '@renderer/utils/docx-export'
 import { downloadDiagram, downloadImage, type ExportFormat } from '@renderer/utils/diagram-export'
 import { DEFAULT_DOCUMENT_THEME_ID, getBuiltInDocumentTheme, scopeDocumentThemeCss } from '@renderer/utils/document-themes'
 import { normalizeDocumentThemeId } from '@shared/document-theme-options'
@@ -427,11 +428,6 @@ export function App() {
     setRecoveryBanner(null)
     setExternalChangeBanner(null)
     setCursor({ line: 1, column: 1 })
-    if (tab.path) {
-      void window.desktop.openMarkdownPath(tab.path).catch((error) => {
-        showNotice(error instanceof Error ? error.message : '无法切换到此文档')
-      })
-    }
   }, [activeTabId, documentTabs, persistActiveTab, showNotice])
 
   const openDocument = useCallback(async (filePath: string, contentOverride?: string) => {
@@ -470,8 +466,8 @@ export function App() {
       }
       setExternalChangeBanner(null)
 
-      const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').toLowerCase() : ''
-      const nextRoot = !workspaceRoot || !normalizedPath.startsWith(normalizedRoot)
+      const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() : ''
+      const nextRoot = !workspaceRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)
         ? resolvedPath.replace(/[\\/][^\\/]+$/, '')
         : workspaceRoot
       const nextTab: DocumentTab = {
@@ -603,23 +599,6 @@ export function App() {
       savedContent: tab.id === activeTabId ? savedMarkdown : tab.savedMarkdown,
     })
 
-    try {
-      for (const tab of closingTabs) {
-        const { content, savedContent } = tabContent(tab)
-        if (tab.path && content !== savedContent) {
-          await enqueueDocumentWrite(() => window.desktop.writeMarkdown(tab.path, content, 'auto'))
-          await window.desktop.clearRecovery(tab.path)
-          setDocumentTabs((current) => current.map((currentTab) => currentTab.id === tab.id
-            ? { ...currentTab, savedMarkdown: content }
-            : currentTab))
-          if (tab.id === activeTabId) setSavedMarkdown(content)
-        }
-      }
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : '自动保存失败，无法关闭标签')
-      return
-    }
-
     const unsavedUntitledCount = closingTabs.filter((tab) => {
       const { content, savedContent } = tabContent(tab)
       return !tab.path && content !== savedContent
@@ -631,24 +610,50 @@ export function App() {
       if (!window.confirm(confirmation)) return
     }
 
-    const activeIndex = documentTabs.findIndex((tab) => tab.id === activeTabId)
-    const closesActiveTab = closingIds.has(activeTabId)
-    const remaining = documentTabs.filter((tab) => !closingIds.has(tab.id))
-    if (remaining.length === 0) {
-      remaining.push({
-        id: crypto.randomUUID(),
-        path: '',
-        markdown: WELCOME_DOCUMENT_MARKDOWN,
-        savedMarkdown: WELCOME_DOCUMENT_MARKDOWN,
-        workspaceRoot: '',
-        mode: 'wysiwyg',
-      })
+    try {
+      for (const tab of closingTabs) {
+        const { content, savedContent } = tabContent(tab)
+        if (tab.path && content !== savedContent) {
+          const normalized = tab.mode === 'wysiwyg' ? content : markdownFromEditor(content, tab.workspaceRoot)
+          await enqueueDocumentWrite(() => window.desktop.writeMarkdown(tab.path, normalized, 'auto'))
+          await window.desktop.clearRecovery(tab.path)
+          setDocumentTabs((current) => current.map((currentTab) => currentTab.id === tab.id
+            ? { ...currentTab, markdown: normalized, savedMarkdown: normalized }
+            : currentTab))
+          if (tab.id === activeTabId) setSavedMarkdown(normalized)
+        }
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : '自动保存失败，无法关闭标签')
+      return
     }
 
-    setDocumentTabs(remaining)
-    if (closesActiveTab) {
-      const nextIndex = Math.min(Math.max(activeIndex - 1, 0), remaining.length - 1)
-      const nextTab = remaining[nextIndex]
+    const activeIndex = documentTabs.findIndex((tab) => tab.id === activeTabId)
+    const closesActiveTab = closingIds.has(activeTabId)
+    let nextActiveTab: DocumentTab | null = null
+    setDocumentTabs((current) => {
+      const remaining = current.filter((tab) => !closingIds.has(tab.id))
+      if (remaining.length === 0) {
+        const fallback: DocumentTab = {
+          id: crypto.randomUUID(),
+          path: '',
+          markdown: WELCOME_DOCUMENT_MARKDOWN,
+          savedMarkdown: WELCOME_DOCUMENT_MARKDOWN,
+          workspaceRoot: '',
+          mode: 'wysiwyg',
+        }
+        nextActiveTab = fallback
+        return [fallback]
+      }
+      if (closesActiveTab) {
+        const nextIndex = Math.min(Math.max(activeIndex - 1, 0), remaining.length - 1)
+        nextActiveTab = remaining[nextIndex]
+      }
+      return remaining
+    })
+
+    if (closesActiveTab && nextActiveTab) {
+      const nextTab: DocumentTab = nextActiveTab
       setActiveTabId(nextTab.id)
       setActivePath(nextTab.path)
       setMarkdown(nextTab.markdown)
@@ -660,7 +665,6 @@ export function App() {
       setExternalChangeBanner(null)
       setRunnerDialog(null)
       setCursor({ line: 1, column: 1 })
-      if (nextTab.path) void window.desktop.openMarkdownPath(nextTab.path).catch((error) => showNotice(error instanceof Error ? error.message : '无法打开文档标签'))
     }
   }, [activeTabId, documentTabs, enqueueDocumentWrite, markdown, savedMarkdown, showNotice])
 
@@ -696,14 +700,21 @@ export function App() {
       if (!activePath) {
         const saved = await enqueueDocumentWrite(() => window.desktop.saveMarkdownAs('未命名.md', content))
         if (!saved) return
+        const normalizedSaved = normalizeDocumentPath(saved.path)
+        const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() : ''
+        const insideWorkspace = Boolean(normalizedRoot && normalizedSaved.startsWith(`${normalizedRoot}/`))
+        const nextRoot = insideWorkspace ? workspaceRoot : saved.path.replace(/[\\/][^\\/]+$/, '')
+
         setRecoveryBanner(null)
         setExternalChangeBanner(null)
         setActivePath(saved.path)
-        setWorkspaceRoot(saved.path.replace(/[\\/][^\\/]+$/, ''))
+        setWorkspaceRoot(nextRoot)
         setMarkdown(saved.content)
         setSavedMarkdown(saved.content)
         setAutoSaveStatus('saved')
+        setDocumentTabs((current) => current.filter((tab) => tab.id === activeTabId || !tab.path || normalizeDocumentPath(tab.path) !== normalizedSaved))
         await window.desktop.clearRecovery(saved.path)
+        if (insideWorkspace && nextRoot) await refreshTree(nextRoot)
         showNotice('文档已保存')
         return
       }
@@ -720,33 +731,40 @@ export function App() {
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '保存失败')
     }
-  }, [activePath, enqueueDocumentWrite, markdown, mode, refreshTree, showNotice, workspaceRoot])
+  }, [activePath, activeTabId, enqueueDocumentWrite, markdown, mode, refreshTree, showNotice, workspaceRoot])
 
   const saveAs = useCallback(async () => {
     try {
       const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
       const saved = await enqueueDocumentWrite(() => window.desktop.saveMarkdownAs(activePath || '未命名.md', content))
       if (!saved) return
+      const normalizedSaved = normalizeDocumentPath(saved.path)
+      const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() : ''
+      const insideWorkspace = Boolean(normalizedRoot && normalizedSaved.startsWith(`${normalizedRoot}/`))
+      const nextRoot = insideWorkspace ? workspaceRoot : saved.path.replace(/[\\/][^\\/]+$/, '')
+
       setRecoveryBanner(null)
       setExternalChangeBanner(null)
       setActivePath(saved.path)
-      setWorkspaceRoot(saved.path.replace(/[\\/][^\\/]+$/, ''))
+      setWorkspaceRoot(nextRoot)
       setMarkdown(saved.content)
       setSavedMarkdown(saved.content)
       setAutoSaveStatus('saved')
+      setDocumentTabs((current) => current.filter((tab) => tab.id === activeTabId || !tab.path || normalizeDocumentPath(tab.path) !== normalizedSaved))
       await window.desktop.clearRecovery(saved.path)
+      if (insideWorkspace && nextRoot) await refreshTree(nextRoot)
       showNotice('文档已另存为')
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '另存为失败')
     }
-  }, [activePath, enqueueDocumentWrite, markdown, mode, showNotice, workspaceRoot])
+  }, [activePath, activeTabId, enqueueDocumentWrite, markdown, mode, refreshTree, showNotice, workspaceRoot])
 
   const handleRestoreVersion = useCallback(async (versionMarkdown: string) => {
     if (!activePath) return
     try {
       const currentContent = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
       await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, currentContent, 'restore'))
-      await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, versionMarkdown, 'restore'))
+      await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, versionMarkdown, 'manual'))
       setMarkdown(versionMarkdown)
       setSavedMarkdown(versionMarkdown)
       setAutoSaveStatus('saved')
@@ -773,21 +791,47 @@ export function App() {
 
   const exportDocument = useCallback(async (kind: 'html' | 'pdf' | 'docx') => {
     try {
-      editorRef.current?.loadMarkdown(markdown)
+      if (mode === 'source') {
+        editorRef.current?.loadMarkdown(markdown)
+      }
       const body = kind === 'docx'
         ? await editorRef.current?.getHtmlForDocx() ?? ''
         : await editorRef.current?.getHtmlForExport() ?? ''
+
+      if (kind === 'docx') {
+        const base64 = await buildDocxBase64FromHtml(documentTitle, body)
+        const exported = await window.desktop.exportDocx(activePath || '未命名.md', `docx-b64:${base64}`)
+        if (exported) showNotice('已导出为 Word 文档')
+        return
+      }
+
       const html = buildExportHtml(documentTitle, body, documentThemeCss)
-      const exported = kind === 'html'
-        ? await window.desktop.exportHtml(activePath || '未命名.md', html)
-        : kind === 'pdf'
-          ? await window.desktop.exportPdf(activePath || '未命名.md', html)
-          : await window.desktop.exportDocx(activePath || '未命名.md', html)
-      if (exported) showNotice(kind === 'docx' ? '已导出为 Word 文档' : `已导出为 ${kind.toUpperCase()}`)
+      if (kind === 'pdf') {
+        const iframe = document.createElement('iframe')
+        iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;'
+        document.body.append(iframe)
+        const doc = iframe.contentDocument
+        if (!doc || !iframe.contentWindow) {
+          iframe.remove()
+          await window.desktop.exportPdf(activePath || '未命名.md', html)
+          return
+        }
+        doc.open()
+        doc.write(html)
+        doc.close()
+        await new Promise((resolve) => window.setTimeout(resolve, 180))
+        iframe.contentWindow.focus()
+        iframe.contentWindow.print()
+        window.setTimeout(() => iframe.remove(), 3000)
+        return
+      }
+
+      const exported = await window.desktop.exportHtml(activePath || '未命名.md', html)
+      if (exported) showNotice('已导出为 HTML')
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '导出失败')
     }
-  }, [activePath, documentThemeCss, documentTitle, markdown, showNotice])
+  }, [activePath, documentThemeCss, documentTitle, markdown, mode, showNotice])
 
   const handleDropImage = useCallback(async (sourcePath: string) => {
     if (!workspaceRoot) {
@@ -931,11 +975,23 @@ export function App() {
       case 'file.exportPdf': void exportDocument('pdf'); break
       case 'file.exportDocx': void exportDocument('docx'); break
       case 'file.print': void window.desktop.print(); break
-      case 'edit.undo': document.execCommand('undo'); break
-      case 'edit.redo': document.execCommand('redo'); break
+      case 'edit.undo':
+        if (mode === 'wysiwyg') editorRef.current?.undo()
+        else document.execCommand('undo')
+        break
+      case 'edit.redo':
+        if (mode === 'wysiwyg') editorRef.current?.redo()
+        else document.execCommand('redo')
+        break
       case 'edit.cut': document.execCommand('cut'); break
       case 'edit.copy': document.execCommand('copy'); break
-      case 'edit.paste': document.execCommand('paste'); break
+      case 'edit.paste':
+        void navigator.clipboard.readText().then((text) => {
+          if (text) editorRef.current?.replaceSelection(text)
+        }).catch(() => {
+          document.execCommand('paste')
+        })
+        break
       case 'edit.selectAll': document.execCommand('selectAll'); break
       case 'edit.find': openSearch(false); break
       case 'edit.replace': openSearch(true); break
@@ -972,7 +1028,7 @@ export function App() {
       case 'settings.open': handleOpenSettings('runners'); break
       case 'settings.openTheme': handleOpenSettings('theme'); break
     }
-  }, [exportDocument, handleOpenSettings, newDocument, openSearch, openWelcomeDocument, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, showNotice, toggleMode, toggleSidebar])
+  }, [exportDocument, handleOpenSettings, mode, newDocument, openSearch, openWelcomeDocument, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, showNotice, toggleMode, toggleSidebar])
 
   useEffect(() => {
     localStorage.setItem('markdown-desk-theme', theme)
@@ -1030,6 +1086,69 @@ export function App() {
     void openDocument(document.path, document.content)
   }), [openDocument])
 
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return
+    let unlistenClose: (() => void) | undefined
+    let unlistenDrop: (() => void) | undefined
+    let allowingClose = false
+
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      return getCurrentWindow().onCloseRequested(async (event) => {
+        if (allowingClose) return
+        event.preventDefault()
+
+        const currentTabs = documentTabs.map((tab) =>
+          tab.id === activeTabId
+            ? { ...tab, path: activePath, markdown, savedMarkdown, workspaceRoot, mode }
+            : tab,
+        )
+        const dirtyUntitled = currentTabs.filter((tab) => !tab.path && tab.markdown !== tab.savedMarkdown)
+        if (dirtyUntitled.length > 0) {
+          const msg = dirtyUntitled.length === 1
+            ? '有 1 个未命名文档尚未保存，确定退出并丢弃吗？'
+            : `有 ${dirtyUntitled.length} 个未命名文档尚未保存，确定退出并丢弃吗？`
+          if (!window.confirm(msg)) return
+        }
+
+        for (const tab of currentTabs) {
+          if (tab.path && tab.markdown !== tab.savedMarkdown) {
+            const normalized = tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, tab.workspaceRoot)
+            try {
+              await window.desktop.writeMarkdown(tab.path, normalized, 'auto')
+              await window.desktop.clearRecovery(tab.path)
+            } catch {
+              // Best-effort flush on exit
+            }
+          }
+        }
+
+        allowingClose = true
+        await getCurrentWindow().close()
+      })
+    }).then((fn) => { unlistenClose = fn }).catch(() => undefined)
+
+    void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => {
+      return getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type !== 'drop') return
+        const paths = event.payload.paths ?? []
+        const mdPath = paths.find((p) => /\.(md|markdown|mdown|mkdn|mkd)$/i.test(p))
+        if (mdPath) {
+          void openDocument(mdPath)
+          return
+        }
+        const imgPath = paths.find((p) => /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(p))
+        if (imgPath) {
+          void handleDropImage(imgPath)
+        }
+      })
+    }).then((fn) => { unlistenDrop = fn }).catch(() => undefined)
+
+    return () => {
+      unlistenClose?.()
+      unlistenDrop?.()
+    }
+  }, [activePath, activeTabId, documentTabs, handleDropImage, markdown, mode, openDocument, savedMarkdown, workspaceRoot])
+
   useEffect(() => window.desktop.onFileChanged((filePath) => {
     if (filePath !== activePath) return
     void window.desktop.readMarkdown(filePath).then((nextContent) => {
@@ -1063,7 +1182,7 @@ export function App() {
       setAutoSaveStatus('saved')
       return
     }
-    if (externalChangeBanner) {
+    if (externalChangeBanner || recoveryBanner) {
       setAutoSaveStatus('idle')
       return
     }
@@ -1076,15 +1195,18 @@ export function App() {
       void enqueueDocumentWrite(() => window.desktop.writeMarkdown(savePath, content, 'auto'))
         .then(async () => {
           setDocumentTabs((current) => current.map((tab) => tab.path === savePath
-            ? { ...tab, savedMarkdown: content }
+            ? { ...tab, markdown: content, savedMarkdown: content }
             : tab))
           if (activePathRef.current === savePath) {
+            if (mode === 'source' && markdownRef.current !== content) {
+              setMarkdown(content)
+            }
             setSavedMarkdown(content)
-            if (markdownRef.current === content) {
+            if (markdownRef.current === content || mode === 'source') {
               setRecoveryBanner(null)
               await window.desktop.clearRecovery(savePath)
             }
-            setAutoSaveStatus(markdownRef.current === content ? 'saved' : 'pending')
+            setAutoSaveStatus(markdownRef.current === content || mode === 'source' ? 'saved' : 'pending')
           } else if (markdownRef.current === content) {
             await window.desktop.clearRecovery(savePath)
           }
@@ -1096,7 +1218,7 @@ export function App() {
         })
     }, 1_000)
     return () => window.clearTimeout(timer)
-  }, [activePath, dirty, enqueueDocumentWrite, externalChangeBanner, markdown, mode, showNotice, workspaceRoot])
+  }, [activePath, dirty, enqueueDocumentWrite, externalChangeBanner, markdown, mode, recoveryBanner, showNotice, workspaceRoot])
 
   const startPanelResize = useCallback((_panel: 'sidebar', event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -1160,8 +1282,7 @@ export function App() {
       if (key === '-') { event.preventDefault(); setZoom((current) => Math.max(0.8, current - 0.05)); return }
       if (key === '0' && !event.shiftKey) {
         event.preventDefault()
-        if (mode === 'wysiwyg' && !isTextField) editorRef.current?.setParagraph()
-        else setZoom(1)
+        setZoom(1)
         return
       }
 
@@ -1288,20 +1409,22 @@ export function App() {
                       onNotice={showNotice}
                       onOpenFile={(newPath) => void openDocument(newPath)}
                       onRenameFile={(oldPath, newPath) => {
-                        const remapPath = (value: string) => value === oldPath
-                          ? newPath
-                          : value.startsWith(oldPath + '/') || value.startsWith(oldPath + '\\')
-                            ? newPath + value.slice(oldPath.length)
-                            : value
+                        const normOld = oldPath.replace(/\\/g, '/').toLowerCase()
+                        const remapPath = (value: string) => {
+                          const normVal = value.replace(/\\/g, '/').toLowerCase()
+                          if (normVal === normOld) return newPath
+                          if (normVal.startsWith(`${normOld}/`)) return newPath + value.slice(oldPath.length)
+                          return value
+                        }
                         setDocumentTabs((current) => current.map((tab) => ({
                           ...tab,
                           path: tab.path ? remapPath(tab.path) : '',
                           workspaceRoot: tab.workspaceRoot ? remapPath(tab.workspaceRoot) : '',
                         })))
+                        setExpandedPaths((current) => new Set(Array.from(current, remapPath)))
                         const renamedActivePath = activePath ? remapPath(activePath) : ''
                         if (renamedActivePath !== activePath) {
                           setActivePath(renamedActivePath)
-                          if (renamedActivePath) void window.desktop.openMarkdownPath(renamedActivePath)
                         }
                         if (workspaceRoot) {
                           const nextWorkspaceRoot = remapPath(workspaceRoot)

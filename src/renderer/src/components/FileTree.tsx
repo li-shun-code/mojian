@@ -253,8 +253,10 @@ function FileTreeImpl({
           label: '复制相对路径',
           icon: <Copy size={14} />,
           onClick: () => {
-            const rel = workspaceRoot
-              ? node.path.replace(workspaceRoot, '').replace(/^[\\/]+/, '')
+            const normalizedNode = node.path.replace(/\\/g, '/')
+            const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '') : ''
+            const rel = normalizedRoot && normalizedNode.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)
+              ? normalizedNode.slice(normalizedRoot.length + 1)
               : node.name
             void navigator.clipboard.writeText(rel).then(() => {
               onNotice?.('已复制相对路径')
