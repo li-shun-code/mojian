@@ -228,3 +228,20 @@ pub fn show_path_in_folder(file_path: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_relative_path_strips_windows_unc_prefix() {
+        let cwd = std::env::current_dir().unwrap();
+        let resolved = resolve_relative_path(
+            &cwd.to_string_lossy(),
+            "Cargo.toml",
+        );
+        if let Some(path) = resolved {
+            assert!(!path.starts_with(r"\\?\"), "unexpected UNC prefix: {path}");
+        }
+    }
+}

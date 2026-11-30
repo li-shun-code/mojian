@@ -17,6 +17,7 @@
     "test:e2e": "playwright test",
     "lint": "eslint . --max-warnings=0",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "smoke:tauri": "node scripts/smoke-tauri.mjs",
     "release:check": "node scripts/release-check.mjs",
     "dist:win": "npm run build && electron-builder --win --publish never",
     "dist:win:publish": "npm run build && electron-builder --win --publish always",

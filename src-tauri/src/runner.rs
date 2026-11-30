@@ -392,4 +392,25 @@ mod tests {
         assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "OK_QUOTED_PATH");
     }
+
+    #[tokio::test]
+    async fn execute_code_snippet_runs_node_if_available() {
+        let envs = detect_all_environments();
+        if !envs.get("javascript").is_some_and(|e| e.available) {
+            return;
+        }
+        let result = execute_code_snippet(
+            RunnerCancelRegistry::default(),
+            ExecutionRequest {
+                execution_id: format!("test-{}", uuid::Uuid::new_v4()),
+                language: "javascript".to_string(),
+                code: "console.log('OK_RUNNER_EXEC')".to_string(),
+                working_directory: None,
+                document_path: None,
+            },
+        )
+        .await;
+        assert_eq!(result.exit_code, Some(0), "stderr: {}", result.stderr);
+        assert_eq!(result.stdout.trim(), "OK_RUNNER_EXEC");
+    }
 }

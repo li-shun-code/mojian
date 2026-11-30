@@ -279,3 +279,41 @@ pub fn append_log(level: &str, message: &str, meta: Option<serde_json::Value>) {
         let _ = writeln!(file, "{line}");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn throttles_auto_versions_and_generates_unique_ids() {
+        let unique_doc = format!(
+            "E:/__mojian_test_missing__/{}/doc.md",
+            uuid::Uuid::new_v4()
+        );
+        save_document_version(&unique_doc, "v1", "manual").unwrap();
+        save_document_version(&unique_doc, "v2", "restore").unwrap();
+        // Auto-save right after should be throttled (< 5 min)
+        save_document_version(&unique_doc, "v3", "auto").unwrap();
+
+        let list = list_document_versions(&unique_doc);
+        assert_eq!(list.len(), 2);
+        assert_ne!(list[0].id, list[1].id);
+
+        let dir = app_data_dir().join("versions").join(hash_key(&unique_doc));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrates_version_history_on_rename() {
+        let old_doc = format!("E:/__mojian_test_missing__/{}/old.md", uuid::Uuid::new_v4());
+        let new_doc = format!("E:/__mojian_test_missing__/{}/new.md", uuid::Uuid::new_v4());
+        save_document_version(&old_doc, "hello", "manual").unwrap();
+
+        migrate_document_metadata(&old_doc, &new_doc);
+        assert!(list_document_versions(&old_doc).is_empty());
+        assert_eq!(list_document_versions(&new_doc).len(), 1);
+
+        let dir = app_data_dir().join("versions").join(hash_key(&new_doc));
+        let _ = fs::remove_dir_all(dir);
+    }
+}
