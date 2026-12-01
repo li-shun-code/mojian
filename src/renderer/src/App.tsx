@@ -268,6 +268,9 @@ export function App() {
   }, [fileTree, sidebarTab, workspaceRoot])
 
   const autoOpenedRef = useRef(false)
+  const startupHandledRef = useRef(false)
+  const startupDocumentPromiseRef = useRef<Promise<OpenedDocument | null> | null>(null)
+  const startupRestoreTimerRef = useRef<number | null>(null)
   const activePathRef = useRef(activePath)
   activePathRef.current = activePath
   const markdownRef = useRef(markdown)
@@ -610,21 +613,40 @@ export function App() {
   }, [showNotice])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (autoOpenedRef.current || activePathRef.current) return
-      autoOpenedRef.current = true
-      const lastFile = localStorage.getItem('markdown-desk-last-file')
-      if (lastFile) {
-        window.desktop.readMarkdown(lastFile).then((content) => {
-          if (!activePathRef.current) {
-            void openDocument(lastFile, content)
-          }
-        }).catch(() => {
-          try { localStorage.removeItem('markdown-desk-last-file') } catch { /* ignore */ }
-        })
+    // 启动参数里的文件优先于「上次打开的文件」。
+    // 缓存同一个请求，并在打开前设置守卫，避免严格模式重复执行时并发打开两次。
+    let cancelled = false
+    const startupDocumentPromise = startupDocumentPromiseRef.current ??= window.desktop.takeStartupDocument().catch(() => null)
+
+    void startupDocumentPromise.then(async (document) => {
+      if (cancelled) return
+      if (document && !startupHandledRef.current) {
+        startupHandledRef.current = true
+        autoOpenedRef.current = true
+        await openDocument(document.path, document.content)
       }
-    }, 80)
-    return () => window.clearTimeout(timer)
+      if (cancelled) return
+      const timer = window.setTimeout(() => {
+        if (autoOpenedRef.current || activePathRef.current) return
+        autoOpenedRef.current = true
+        const lastFile = localStorage.getItem('markdown-desk-last-file')
+        if (lastFile) {
+          window.desktop.readMarkdown(lastFile).then((content) => {
+            if (!activePathRef.current) {
+              void openDocument(lastFile, content)
+            }
+          }).catch(() => {
+            try { localStorage.removeItem('markdown-desk-last-file') } catch { /* ignore */ }
+          })
+        }
+      }, 80)
+      startupRestoreTimerRef.current = timer
+    })
+
+    return () => {
+      cancelled = true
+      if (startupRestoreTimerRef.current !== null) window.clearTimeout(startupRestoreTimerRef.current)
+    }
   }, [openDocument])
 
   const openWorkspace = useCallback(async () => {
@@ -864,11 +886,20 @@ export function App() {
     window.setTimeout(() => editorRef.current?.focus(), 0)
   }, [markdown, mode])
 
-  const exportDocument = useCallback(async (kind: 'html' | 'unstyled-html' | 'pdf' | 'docx') => {
+  const exportDocument = useCallback(async (kind: 'html' | 'unstyled-html' | 'pdf' | 'docx' | 'png') => {
     try {
       if (mode === 'source') {
         editorRef.current?.loadMarkdown(markdown)
       }
+
+      if (kind === 'png') {
+        const dataUrl = await editorRef.current?.getPngForExport() ?? ''
+        if (!dataUrl) throw new Error('无法生成 PNG 图像')
+        const exported = await window.desktop.exportPng(activePath || '未命名.md', dataUrl)
+        if (exported) showNotice('已导出为 PNG 图片')
+        return
+      }
+
       const body = kind === 'docx'
         ? await editorRef.current?.getHtmlForDocx() ?? ''
         : await editorRef.current?.getHtmlForExport() ?? ''
@@ -1063,6 +1094,7 @@ export function App() {
       case 'file.exportUnstyledHtml': void exportDocument('unstyled-html'); break
       case 'file.exportPdf': void exportDocument('pdf'); break
       case 'file.exportDocx': void exportDocument('docx'); break
+      case 'file.exportPng': void exportDocument('png'); break
       case 'file.print': void window.desktop.print(); break
       case 'edit.undo':
         if (mode === 'wysiwyg') editorRef.current?.undo()
@@ -1121,7 +1153,7 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem('markdown-desk-theme', theme)
-    // 同步到主进程 nativeTheme，使系统标题栏等原生 UI 跟随应用主题
+    // 同步到桌面运行时，使系统标题栏等原生 UI 跟随应用主题
     void window.desktop.setTheme(theme)
   }, [theme])
 

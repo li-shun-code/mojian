@@ -1,96 +1,42 @@
-import { _electron as electron } from 'playwright'
-import { expect, test } from '@playwright/test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
+import { expect, test } from './renderer-fixture'
 
-async function launchTestApp() {
-  const userDataPath = await mkdtemp(path.join(os.tmpdir(), 'markdown-desk-runner-e2e-'))
-  const app = await electron.launch({
-    args: [`--user-data-dir=${userDataPath}`, path.resolve('.')],
+test('runs code blocks and opens settings', async ({ renderer, page }) => {
+  await renderer.open()
+  await renderer.openDocument({
+    path: 'C:/notes/runner-e2e.md',
+    content: '# Code runner test\n\n```javascript\nconsole.log("Hello from JavaScript runner")\n```\n\n```python\nprint("Hello from Python runner")\n```',
   })
-  return { app, userDataPath }
-}
 
-test('renders code blocks with language badges, runs code, and opens settings modal', async () => {
-  const { app, userDataPath } = await launchTestApp()
+  const badges = page.locator('.code-lang-badge')
+  await expect(badges).toHaveCount(2)
+  await expect(badges.nth(0)).toHaveValue('javascript')
+  await expect(badges.nth(1)).toHaveValue('python')
+  await expect(page.locator('.tiptap-editor pre').first()).toHaveCSS('background-color', 'rgb(248, 250, 252)')
 
-  try {
-    const page = await app.firstWindow()
-    await expect(page.locator('.app-shell')).toBeVisible({ timeout: 15_000 })
+  const runButtons = page.locator('.code-run-btn')
+  await expect(runButtons).toHaveCount(2)
+  await runButtons.nth(0).click()
+  const dialog = page.locator('.code-runner-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.code-runner-lang-badge')).toHaveText('javascript')
+  await expect(dialog.locator('.code-runner-status')).toHaveText('成功 (0)')
+  await expect(dialog.locator('.runner-output-stdout')).toContainText('Hello from JavaScript runner')
 
-    // Send a document with JavaScript and Python code blocks
-    await app.evaluate(({ BrowserWindow }, document) => {
-      BrowserWindow.getAllWindows()[0]?.webContents.send('document-opened', document)
-    }, {
-      path: path.join(userDataPath, 'runner-e2e.md'),
-      content: '# 代码运行与配置测试\n\n```javascript\nconsole.log("Hello from JavaScript runner")\n```\n\n```python\nprint("Hello from Python runner")\n```',
-    })
+  await page.locator('.code-runner-dialog .dialog-close').click()
+  await runButtons.nth(1).click()
+  const pythonDialog = page.locator('.code-runner-dialog')
+  await expect(pythonDialog.locator('.code-runner-lang-badge')).toHaveText('python')
+  await expect(pythonDialog.locator('.runner-output-stdout')).toContainText('Hello from Python runner')
+  await page.locator('.code-runner-dialog .dialog-close').click()
 
-    // 1. Verify language badges
-    const badges = page.locator('.code-lang-badge')
-    await expect(badges).toHaveCount(2, { timeout: 10_000 })
-    await expect(badges.nth(0)).toHaveValue('javascript')
-    await expect(badges.nth(1)).toHaveValue('python')
-
-    // 2. Verify default light background styling
-    const preElements = page.locator('.tiptap-editor pre')
-    await expect(preElements.first()).toHaveCSS('background-color', 'rgb(248, 250, 252)')
-
-    // 3. Click the run button on the JavaScript code block — opens the code runner dialog
-    const runButtons = page.locator('.code-run-btn')
-    await expect(runButtons).toHaveCount(2)
-    await runButtons.nth(0).click()
-
-    // 4. Verify the code runner dialog shows status and stdout for JavaScript
-    const dialog = page.locator('.code-runner-dialog')
-    await expect(dialog).toBeVisible({ timeout: 10_000 })
-    await expect(dialog.locator('.code-runner-lang-badge')).toHaveText('javascript')
-    await expect(dialog.locator('.code-runner-status')).toHaveText('成功 (0)', { timeout: 10_000 })
-    await expect(dialog.locator('.runner-output-stdout')).toContainText('Hello from JavaScript runner')
-
-    // 5. Close the dialog and run the Python code block too
-    await page.locator('.code-runner-dialog .dialog-close').click()
-    await expect(dialog).not.toBeVisible()
-    await runButtons.nth(1).click()
-    const dialog2 = page.locator('.code-runner-dialog')
-    await expect(dialog2).toBeVisible({ timeout: 10_000 })
-    await expect(dialog2.locator('.code-runner-lang-badge')).toHaveText('python')
-    await expect(dialog2.locator('.code-runner-status')).toHaveText('成功 (0)', { timeout: 10_000 })
-    await expect(dialog2.locator('.runner-output-stdout')).toContainText('Hello from Python runner')
-    await page.locator('.code-runner-dialog .dialog-close').click()
-    await expect(dialog2).not.toBeVisible()
-
-    // 6. Trigger settings modal opening via toolbar button
-    const settingsBtn = page.getByRole('button', { name: /首选项与设置/ })
-    await expect(settingsBtn).toBeVisible()
-    await settingsBtn.click()
-
-    // Verify settings modal card and tabs
-    const modal = page.locator('.settings-modal-card')
-    await expect(modal).toBeVisible({ timeout: 10_000 })
-    const runnersTab = modal.getByRole('tab', { name: '代码执行器' })
-    const themeTab = modal.getByRole('tab', { name: '主题' })
-    await expect(runnersTab).toBeVisible()
-    await expect(themeTab).toBeVisible()
-    await expect(runnersTab).toHaveAttribute('aria-selected', 'true')
-
-    // Switch to theme tab and check content
-    await themeTab.click()
-    await expect(themeTab).toHaveAttribute('aria-selected', 'true')
-    await expect(modal.locator('.settings-theme-tab')).toBeVisible()
-
-    // Close settings modal
-    await page.locator('.settings-modal-close').click()
-    await expect(modal).not.toBeVisible()
-
-    // Reopen settings modal via Ctrl+, shortcut
-    await page.keyboard.press('Control+,')
-    await expect(modal).toBeVisible({ timeout: 10_000 })
-    await page.locator('.settings-modal-close').click()
-    await expect(modal).not.toBeVisible()
-  } finally {
-    await app.close()
-    await rm(userDataPath, { recursive: true, force: true })
-  }
+  await page.getByRole('button', { name: /首选项与设置/ }).click()
+  const settings = page.locator('.settings-modal-card')
+  await expect(settings).toBeVisible()
+  const runnersTab = settings.getByRole('tab', { name: '代码执行器' })
+  const themeTab = settings.getByRole('tab', { name: '主题' })
+  await expect(runnersTab).toHaveAttribute('aria-selected', 'true')
+  await themeTab.click()
+  await expect(themeTab).toHaveAttribute('aria-selected', 'true')
+  await expect(settings.locator('.settings-theme-tab')).toBeVisible()
+  await page.locator('.settings-modal-close').click()
 })

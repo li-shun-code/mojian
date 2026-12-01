@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
@@ -28,6 +28,14 @@ struct FileWatcherInner {
 #[derive(Clone, Default)]
 struct FileWatcherState {
     inner: Arc<Mutex<FileWatcherInner>>,
+}
+
+/// 启动参数里待打开的 Markdown 文件。
+/// 不能靠固定延时 emit：渲染进程注册监听的时间不确定，事件可能在订阅前就丢失。
+/// 改为暂存路径，由渲染端挂载完成后调用 take_startup_document 主动拉取。
+#[derive(Clone, Default)]
+struct StartupDocumentState {
+    path: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn normalize_watch_key(path: &Path) -> PathBuf {
@@ -152,6 +160,30 @@ fn open_markdown_path(
     watcher.watch(app.clone(), Path::new(&path));
     let _ = app.emit("document-opened", OpenedDocument { path, content });
     Ok(())
+}
+
+/// 渲染端就绪后取启动参数里的 Markdown 文件。
+/// 不在此处清空：React 严格模式会重复挂载并触发两次，清空会导致第二次拿到空值；
+/// 由渲染端用一次性守卫保证只打开一次。
+#[tauri::command]
+fn take_startup_document(
+    app: AppHandle,
+    watcher: State<'_, FileWatcherState>,
+    state: State<'_, StartupDocumentState>,
+) -> Result<Option<OpenedDocument>, String> {
+    let path = match state.path.lock() {
+        Ok(slot) => slot.clone(),
+        Err(_) => None,
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    watcher.watch(app, &path);
+    Ok(Some(OpenedDocument {
+        path: path.to_string_lossy().to_string(),
+        content,
+    }))
 }
 
 #[tauri::command]
@@ -309,6 +341,38 @@ async fn export_docx(app: AppHandle, source_path: String, html: String) -> Resul
     };
     let path = target.into_path().map_err(|e| e.to_string())?;
     export::write_minimal_docx(&path, &html)?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn export_png(app: AppHandle, source_path: String, data_url: String) -> Result<bool, String> {
+    let source = Path::new(&source_path);
+    let default_name = Path::new(&source_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| format!("{s}.png"))
+        .unwrap_or_else(|| "document.png".to_string());
+    let default_directory = source
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let Some(target) = app
+        .dialog()
+        .file()
+        .add_filter("PNG Image", &["png"])
+        .set_directory(default_directory)
+        .set_file_name(&default_name)
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = target.into_path().map_err(|e| e.to_string())?;
+    let encoded = data_url
+        .split_once(',')
+        .map(|(_, payload)| payload)
+        .unwrap_or(data_url.as_str());
+    let bytes = export::decode_base64_bytes(encoded)?;
+    fs::write(path, bytes).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -492,12 +556,16 @@ fn log_to_file(level: String, message: String, meta: Option<Value>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let updater_state = UpdaterState::default();
+    let startup_document = StartupDocumentState::default();
+    let startup_document_for_setup = startup_document.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(FileWatcherState::default())
         .manage(RunnerCancelRegistry::default())
         .manage(updater_state.clone())
+        .manage(startup_document)
         .setup(move |app| {
+            let startup_document = startup_document_for_setup.clone();
             let menu = menu::build_app_menu(app.handle())?;
             app.set_menu(menu)?;
             app.on_menu_event(|app_handle, event| {
@@ -512,26 +580,13 @@ pub fn run() {
                 let _ = startup_updater.check_and_download(startup_app).await;
             });
 
-            // Open file passed via CLI / file association on launch
+            // 记录启动参数里的 Markdown 文件，等渲染端就绪后主动取走
             if let Some(arg) = std::env::args().skip(1).find(|a| {
                 !a.starts_with('-') && workspace::is_markdown_path(Path::new(a))
             }) {
                 let path = std::path::PathBuf::from(&arg);
-                if let Ok(content) = fs::read_to_string(&path) {
-                    let app_handle = app.handle().clone();
-                    let path_str = path.to_string_lossy().to_string();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(600));
-                        if let Some(win) = app_handle.get_webview_window("main") {
-                            let _ = win.emit(
-                                "document-opened",
-                                OpenedDocument {
-                                    path: path_str,
-                                    content,
-                                },
-                            );
-                        }
-                    });
+                if let Ok(mut slot) = startup_document.path.lock() {
+                    *slot = Some(path);
                 }
             }
             Ok(())
@@ -540,6 +595,7 @@ pub fn run() {
             choose_workspace,
             open_markdown_dialog,
             open_markdown_path,
+            take_startup_document,
             watch_document_path,
             list_workspace,
             list_workspace_assets,
@@ -554,6 +610,7 @@ pub fn run() {
             export_html,
             export_pdf,
             export_docx,
+            export_png,
             print_document,
             write_recovery,
             read_recovery,

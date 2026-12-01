@@ -71,8 +71,8 @@ Windows 安装版会注册 Markdown 文件类型。需要把 Mojian 设为默认
 
 ## 🛠️ 技术栈
 
-- **框架内核**：[Electron 38](https://www.electronjs.org/) + [React 19](https://react.dev/) + [TypeScript 5](https://www.typescriptlang.org/)
-- **构建工具**：[electron-vite](https://electron-vite.org/) + [Vite 6](https://vitejs.dev/)
+- **桌面运行时**：[Tauri 2](https://tauri.app/) + [Rust](https://www.rust-lang.org/) + [React 19](https://react.dev/) + [TypeScript 5](https://www.typescriptlang.org/)
+- **构建工具**：[Vite 6](https://vitejs.dev/) + Tauri CLI
 - **富文本引擎**：[Tiptap 3](https://tiptap.dev/) + [CodeMirror / Lowlight](https://highlightjs.org/)
 - **图表与公式**：[Mermaid](https://mermaid.js.org/) + [KaTeX](https://katex.org/)
 - **测试体系**：[Vitest](https://vitest.dev/) (单元测试) + [Playwright](https://playwright.dev/) (端到端 E2E 测试)
@@ -85,6 +85,7 @@ Windows 安装版会注册 Markdown 文件类型。需要把 Mojian 设为默认
 ### 环境要求
 - Node.js >= 20.0.0
 - npm >= 10.0.0
+- Rust stable 及 Tauri 所需的平台构建工具
 
 ### 安装与运行
 ```bash
@@ -118,21 +119,17 @@ npm run typecheck
 
 ## 📦 打包与分发
 
-项目配置了完整的本地打包与 GitHub Actions 自动化云打包支持：
+项目使用 Tauri 本地打包，并由 GitHub Actions 构建 Windows 与 macOS 安装包。
 
-### 1. 本地打包
+### 本地打包
 ```bash
-# 打包 Windows 安装包 (NSIS 安装程序与绿色免安装版)
-npm run dist:win
-
-# 打包 macOS 安装包 (DMG 与 ZIP 格式，需在 macOS 环境执行)
-npm run dist:mac
+npm run tauri:build
 ```
-构建产物将输出在 `release/` 目录下。
+构建产物位于 `src-tauri/target/release/bundle/`。
 
-### 2. GitHub Actions 自动化打包
+### GitHub Actions 自动化打包
 - 每次提交或创建 Pull Request 时，GitHub Actions 会自动进行跨平台构建与测试。
-- 推送版本标签（例如 `v0.2.0`）即可自动触发云端多平台编译并在 [Releases](https://github.com/li-shun-code/mojian/releases) 页面发布最新的安装程序。
+- 推送版本标签（例如 `v0.11.0`）即可自动触发云端多平台构建，并在 [Releases](https://github.com/li-shun-code/mojian/releases) 页面发布安装包。
 
 ---
 

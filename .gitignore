@@ -1,6 +1,5 @@
 node_modules/
 out/
-release/
 test-results/
 playwright-report/
 *.tsbuildinfo
@@ -8,6 +7,5 @@ logs/
 .superpowers/
 .video_agent/
 .workbuddy/
-electron.vite.config.*.mjs
 src-tauri/target/
 src-tauri/gen/

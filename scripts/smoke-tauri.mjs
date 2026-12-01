@@ -1,4 +1,4 @@
-/* global fetch, setTimeout, window */
+/* global document, fetch, setTimeout, window */
 import { spawn } from 'node:child_process'
 import console from 'node:console'
 import fs from 'node:fs'
@@ -7,130 +7,167 @@ import path from 'node:path'
 import process from 'node:process'
 import { chromium } from 'playwright'
 
-const CDP_PORT = 9223
-const userDataDir = path.join(os.tmpdir(), `mojian-smoke-wv2-${Date.now()}`)
+const BASE_CDP_PORT = 9223
+const runId = Date.now()
+const userDataDir = path.join(os.tmpdir(), `mojian-smoke-wv2-${runId}`)
+const firstDocument = path.join(os.tmpdir(), `mojian-smoke-first-${runId}.md`)
+const secondDocument = path.join(os.tmpdir(), `mojian-smoke-second-${runId}.md`)
+const errors = []
 
-async function waitForCdp(timeoutMs = 90_000) {
-  const start = Date.now()
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)
-      if (res.ok) return
-    } catch {
-      // Wait for WebView2 CDP to bind
-    }
-    await new Promise((r) => setTimeout(r, 500))
-  }
-  throw new Error(`Timed out waiting for WebView2 CDP on port ${CDP_PORT}`)
+fs.mkdirSync(userDataDir, { recursive: true })
+fs.writeFileSync(firstDocument, '# First launch\n\nFirst startup document.', 'utf8')
+fs.writeFileSync(secondDocument, '# Second launch\n\nSecond startup document.', 'utf8')
+
+function startTauri(documentPath, port) {
+  const isWin = process.platform === 'win32'
+  const child = spawn(isWin ? 'npm.cmd' : 'npm', [
+    'run', 'tauri:dev', '--', '--', '--', documentPath,
+  ], {
+    env: {
+      ...process.env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      WEBVIEW2_USER_DATA_FOLDER: userDataDir,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: isWin,
+  })
+  let logs = ''
+  child.stdout?.on('data', (data) => { logs += data.toString() })
+  child.stderr?.on('data', (data) => { logs += data.toString() })
+  const exitPromise = new Promise((resolve) => child.on('exit', (code) => resolve(code)))
+  return { child, exitPromise, getLogs: () => logs }
 }
 
-const isWin = process.platform === 'win32'
-const child = spawn(isWin ? 'npm.cmd' : 'npm', ['run', 'tauri:dev'], {
-  env: {
-    ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`,
-    WEBVIEW2_USER_DATA_FOLDER: userDataDir,
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-  shell: isWin,
-})
-
-let logs = ''
-child.stdout?.on('data', (d) => { logs += d.toString() })
-child.stderr?.on('data', (d) => { logs += d.toString() })
-
-const exitPromise = new Promise((resolve) => {
-  child.on('exit', (code) => resolve(code))
-})
-
-let browser
-try {
-  await waitForCdp()
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`)
-  const ctx = browser.contexts()[0]
-  const page = ctx.pages().find((p) => p.url().includes('localhost:5173')) || ctx.pages()[0]
-  if (!page) throw new Error('Could not find Mojian page')
-
-  const errors = []
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      const loc = msg.location()?.url || ''
-      if (loc.endsWith('/favicon.ico')) return
-      errors.push(`console.error: ${msg.text()}${loc ? ` (${loc})` : ''}`)
+async function waitForCdp(port, app, timeoutMs = 90_000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (app.child.exitCode !== null) {
+      throw new Error(`Tauri process exited before CDP started (${app.child.exitCode}):\n${app.getLogs().slice(-2000)}`)
     }
-  })
-  page.on('pageerror', (err) => {
-    errors.push(`pageerror: ${err.message}`)
-  })
-
-  await page.locator('.tiptap-editor').waitFor({ state: 'visible', timeout: 15_000 })
-
-  // 1. Toggle to Source mode and verify there is no internal scrollbar
-  await page.locator('.tiptap-editor').click()
-  await page.keyboard.press('Control+/')
-  const sourceEditor = page.locator('.source-editor')
-  await sourceEditor.waitFor({ state: 'visible', timeout: 5_000 })
-  await page.waitForTimeout(200)
-
-  const sourceMetrics = await sourceEditor.evaluate((el) => ({
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
-    overflowY: window.getComputedStyle(el).overflowY,
-  }))
-  if (sourceMetrics.overflowY !== 'hidden' || sourceMetrics.scrollHeight > sourceMetrics.clientHeight + 2) {
-    throw new Error(`Source mode has internal scrollbar: ${JSON.stringify(sourceMetrics)}`)
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`)
+      if (response.ok) return
+    } catch {
+      // Wait for WebView2 CDP to bind.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
   }
+  throw new Error(`Timed out waiting for WebView2 CDP on port ${port}`)
+}
 
-  // 2. Toggle back to WYSIWYG
-  await page.keyboard.press('Control+/')
-  await page.locator('.tiptap-editor').waitFor({ state: 'visible', timeout: 5_000 })
+async function connectPage(port) {
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+  const context = browser.contexts()[0]
+  const page = context.pages().find((candidate) => candidate.url().includes('localhost:5173')) || context.pages()[0]
+  if (!page) {
+    await browser.close()
+    throw new Error('Could not find Mojian page')
+  }
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return
+    const location = message.location()?.url || ''
+    if (location.endsWith('/favicon.ico')) return
+    errors.push(`console.error: ${message.text()}${location ? ` (${location})` : ''}`)
+  })
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  return { browser, page }
+}
 
-  // 3. Trigger real Tauri window close and assert permission + clean exit
+async function waitForExit(app) {
+  const code = await Promise.race([
+    app.exitPromise,
+    new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 8_000)),
+  ])
+  if (code === 'TIMEOUT') throw new Error('Tauri process did not exit within 8s after window close')
+}
+
+async function closeWindow(page, browser, app) {
   let closeResult = 'OK'
   try {
     closeResult = await page.evaluate(async () => {
       try {
         await window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })
         return 'OK'
-      } catch (e) {
-        return `ERR: ${String(e)}`
+      } catch (error) {
+        return `ERR: ${String(error)}`
       }
     })
-  } catch (e) {
-    if (!String(e).includes('has been closed')) {
-      throw e
-    }
+  } catch (error) {
+    if (!String(error).includes('has been closed')) throw error
   }
-  if (closeResult !== 'OK') {
-    throw new Error(`Window close failed: ${closeResult}`)
-  }
-
-  if (errors.length > 0) {
-    throw new Error(`Runtime console/page errors:\n${errors.join('\n')}`)
-  }
-
+  if (closeResult !== 'OK') throw new Error(`Tauri window close failed: ${closeResult}`)
   await browser.close().catch(() => {})
-  browser = null
+  await waitForExit(app)
+}
 
-  const exitCode = await Promise.race([
-    exitPromise,
-    new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 8_000)),
-  ])
-  if (exitCode === 'TIMEOUT') {
-    throw new Error('App process did not exit within 8s after window close')
+let firstApp
+let firstBrowser
+let secondApp
+let secondBrowser
+try {
+  firstApp = startTauri(firstDocument, BASE_CDP_PORT)
+  await waitForCdp(BASE_CDP_PORT, firstApp)
+  const first = await connectPage(BASE_CDP_PORT)
+  firstBrowser = first.browser
+  await first.page.locator('.tiptap-editor h1').waitFor({ state: 'visible', timeout: 15_000 })
+  await first.page.waitForFunction(() => document.querySelector('.tiptap-editor h1')?.textContent === 'First launch')
+  await closeWindow(first.page, first.browser, firstApp)
+  firstBrowser = null
+
+  // Reuse the same WebView profile: the second CLI-open must beat the previously opened document.
+  secondApp = startTauri(secondDocument, BASE_CDP_PORT + 1)
+  await waitForCdp(BASE_CDP_PORT + 1, secondApp)
+  const second = await connectPage(BASE_CDP_PORT + 1)
+  secondBrowser = second.browser
+  const page = second.page
+  await page.waitForFunction(() => document.querySelector('.tiptap-editor h1')?.textContent === 'Second launch', null, { timeout: 15_000 })
+  await page.locator('.document-tab').getByText(path.basename(secondDocument)).waitFor({ state: 'visible' })
+
+  // Verify source-mode scroll and close the real Tauri window cleanly.
+  await page.locator('.tiptap-editor').click()
+  await page.keyboard.press('Control+/')
+  const sourceEditor = page.locator('.source-editor')
+  await sourceEditor.waitFor({ state: 'visible', timeout: 5_000 })
+  const sourceMetrics = await sourceEditor.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+    overflowY: window.getComputedStyle(element).overflowY,
+  }))
+  if (sourceMetrics.overflowY !== 'hidden' || sourceMetrics.scrollHeight > sourceMetrics.clientHeight + 2) {
+    throw new Error(`Source mode has an internal scrollbar: ${JSON.stringify(sourceMetrics)}`)
   }
-  console.log('smoke:tauri ok (source-mode scrollless, window close OK, 0 console errors)')
-} catch (err) {
-  console.error('smoke:tauri failed:', err)
-  console.error(logs.slice(-2000))
+  await page.keyboard.press('Control+/')
+  await page.locator('.tiptap-editor').waitFor({ state: 'visible', timeout: 5_000 })
+  await closeWindow(page, second.browser, secondApp)
+  secondBrowser = null
+
+  if (errors.length > 0) throw new Error(`Runtime console/page errors:\n${errors.join('\n')}`)
+  console.log('smoke:tauri ok (startup-file precedence, source-mode scroll, clean window close, 0 console errors)')
+} catch (error) {
+  console.error('smoke:tauri failed:', error)
+  console.error(firstApp?.getLogs().slice(-2000) ?? '')
+  console.error(secondApp?.getLogs().slice(-2000) ?? '')
   process.exitCode = 1
 } finally {
-  if (browser) await browser.close().catch(() => {})
-  if (!child.killed) child.kill()
-  await new Promise((r) => setTimeout(r, 500))
-  try {
-    fs.rmSync(userDataDir, { recursive: true, force: true })
-  } catch {
-    // WebView2 helper processes on Windows may release cache handles slightly later
+  if (firstBrowser) await firstBrowser.close().catch(() => {})
+  if (secondBrowser) await secondBrowser.close().catch(() => {})
+  for (const app of [firstApp, secondApp]) {
+    if (app && app.child.exitCode === null) app.child.kill()
+  }
+  await new Promise((resolve) => setTimeout(resolve, 500))
+
+  const tempRoot = path.resolve(os.tmpdir()) + path.sep
+  const cleanupTargets = [userDataDir, firstDocument, secondDocument].map((target) => path.resolve(target))
+  if (cleanupTargets.some((target) => !target.startsWith(tempRoot))) {
+    console.error('Refusing to remove smoke files outside the temp directory:', cleanupTargets)
+    process.exitCode = 1
+  } else {
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true })
+      fs.rmSync(firstDocument, { force: true })
+      fs.rmSync(secondDocument, { force: true })
+    } catch {
+      // WebView2 may briefly keep temporary profile handles open during shutdown.
+    }
   }
 }

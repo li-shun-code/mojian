@@ -1,16 +1,14 @@
 {
   "name": "mojian",
-  "version": "0.10.11",
+  "version": "0.11.0",
   "description": "Mojian: an AI-assisted Markdown writing studio for Windows and macOS.",
-  "main": "./out/main/index.js",
   "author": "Mojian",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "npm run typecheck && electron-vite build",
-    "preview": "electron-vite preview",
-    "start": "electron .",
+    "dev": "tauri dev",
+    "build": "npm run typecheck && vite build --config vite.tauri.config.ts",
+    "preview": "vite preview --config vite.tauri.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -19,11 +17,6 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "smoke:tauri": "node scripts/smoke-tauri.mjs",
     "release:check": "node scripts/release-check.mjs",
-    "dist:win": "npm run build && electron-builder --win --publish never",
-    "dist:win:publish": "npm run build && electron-builder --win --publish always",
-    "dist:mac": "npm run build && electron-builder --mac --publish never",
-    "dist:mac:publish": "npm run build && electron-builder --mac --publish always",
-    "dist:all": "npm run build && electron-builder -mw --publish never",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
@@ -52,7 +45,6 @@
     "@turbodocx/html-to-docx": "^1.23.3",
     "codemirror": "^6.0.2",
     "docx": "^9.16.2",
-    "electron-updater": "^6.8.11",
     "highlight.js": "11.12.0",
     "html-to-image": "^1.11.13",
     "katex": "0.18.4",
@@ -64,7 +56,6 @@
     "turndown": "^7.2.4"
   },
   "devDependencies": {
-    "@electron-toolkit/tsconfig": "^1.0.1",
     "@eslint/js": "^9.17.0",
     "@playwright/test": "^1.49.1",
     "@tauri-apps/cli": "~2.12.0",
@@ -72,9 +63,6 @@
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^38.0.0",
-    "electron-builder": "^25.1.8",
-    "electron-vite": "^3.1.0",
     "eslint": "^9.17.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "eslint-plugin-react-refresh": "^0.4.16",
@@ -84,76 +72,5 @@
     "typescript-eslint": "^8.18.2",
     "vite": "^6.0.5",
     "vitest": "^2.1.8"
-  },
-  "build": {
-    "appId": "com.markdowndesk.app",
-    "productName": "Mojian",
-    "icon": "build/icon.ico",
-    "publish": {
-      "provider": "github",
-      "owner": "li-shun-code",
-      "repo": "mojian"
-    },
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "out/**/*"
-    ],
-    "fileAssociations": [
-      {
-        "ext": [
-          "md",
-          "markdown",
-          "mdown",
-          "mkdn",
-          "mkd"
-        ],
-        "name": "Mojian.Markdown",
-        "description": "Markdown 文档",
-        "role": "Editor"
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "signAndEditExecutable": false,
-      "artifactName": "Mojian-${version}-${arch}.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "perMachine": false,
-      "artifactName": "Mojian-${version}-${arch}-Setup.${ext}"
-    },
-    "portable": {
-      "artifactName": "Mojian-${version}-${arch}-Portable.${ext}"
-    },
-    "mac": {
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "icon": "build/icon.png",
-      "artifactName": "Mojian-${version}-mac-${arch}.${ext}",
-      "category": "public.app-category.productivity",
-      "darkModeSupport": true,
-      "identity": null
-    },
-    "dmg": {
-      "artifactName": "Mojian-${version}-mac-${arch}.${ext}"
-    }
   }
 }

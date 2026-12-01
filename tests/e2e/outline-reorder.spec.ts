@@ -1,8 +1,4 @@
-import { _electron as electron } from 'playwright'
-import { expect, test } from '@playwright/test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import os from 'node:os'
-import path from 'node:path'
+import { expect, test } from './renderer-fixture'
 
 const OUTLINE_DOCUMENT = [
   '# 第一节',
@@ -22,25 +18,19 @@ const OUTLINE_DOCUMENT = [
   '第三节正文。',
 ].join('\n')
 
-async function launchApp() {
-  const userDataPath = await mkdtemp(path.join(os.tmpdir(), 'markdown-desk-outline-reorder-'))
-  const app = await electron.launch({ args: [`--user-data-dir=${userDataPath}`, path.resolve('.')] })
-  const page = await app.firstWindow()
-  await expect(page.locator('.app-shell')).toBeVisible({ timeout: 15_000 })
-  await app.evaluate(({ BrowserWindow }, document) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('document-opened', document)
-  }, { path: path.join(userDataPath, 'outline-reorder.md'), content: OUTLINE_DOCUMENT })
+async function openOutlineDocument(renderer: import('./renderer-fixture').RendererHarness) {
+  const { page } = renderer
+  await renderer.open()
+  await renderer.openDocument({ path: 'C:/notes/outline-reorder.md', content: OUTLINE_DOCUMENT })
   await expect(page.locator('.outline-list')).toBeVisible()
-  return { app, page, userDataPath }
 }
 
-async function headingOrder(page: import('playwright').Page) {
+async function headingOrder(page: import('@playwright/test').Page) {
   return page.locator('.tiptap-editor h1').allInnerTexts()
 }
 
-test('reorders sibling sections by dragging outline headings and supports undo and redo', async () => {
-  const { app, page, userDataPath } = await launchApp()
-  try {
+test('reorders sibling sections by dragging outline headings and supports undo and redo', async ({ renderer, page }) => {
+  await openOutlineDocument(renderer)
     expect(await headingOrder(page)).toEqual(['第一节', '第二节', '第三节'])
 
     const thirdSection = page.getByRole('treeitem', { name: '第三节' })
@@ -54,19 +44,14 @@ test('reorders sibling sections by dragging outline headings and supports undo a
     await expect(page.locator('.tiptap-editor h2')).toHaveText('第一节小节')
 
     await page.keyboard.press('Control+Z')
-    expect(await headingOrder(page)).toEqual(['第一节', '第二节', '第三节'])
+    await expect.poll(() => headingOrder(page)).toEqual(['第一节', '第二节', '第三节'])
 
     await page.keyboard.press('Control+Y')
-    expect(await headingOrder(page)).toEqual(['第三节', '第一节', '第二节'])
-  } finally {
-    await app.close()
-    await rm(userDataPath, { recursive: true, force: true })
-  }
+    await expect.poll(() => headingOrder(page)).toEqual(['第三节', '第一节', '第二节'])
 })
 
-test('rejects dragging a section onto a heading of a different level', async () => {
-  const { app, page, userDataPath } = await launchApp()
-  try {
+test('rejects dragging a section onto a heading of a different level', async ({ renderer, page }) => {
+  await openOutlineDocument(renderer)
     await expect(page.getByRole('treeitem', { name: '第一节' }).getByRole('button', { name: '展开' })).toBeVisible()
     await page.getByRole('treeitem', { name: '第一节' }).getByRole('button', { name: '展开' }).click()
     await expect(page.getByRole('treeitem', { name: '第一节小节' })).toBeVisible()
@@ -78,15 +63,10 @@ test('rejects dragging a section onto a heading of a different level', async () 
     )
     expect(await headingOrder(page)).toEqual(['第一节', '第二节', '第三节'])
     await expect(page.locator('.tiptap-editor h2')).toHaveText('第一节小节')
-  } finally {
-    await app.close()
-    await rm(userDataPath, { recursive: true, force: true })
-  }
 })
 
-test('reorders sections from the outline in source mode', async () => {
-  const { app, page, userDataPath } = await launchApp()
-  try {
+test('reorders sections from the outline in source mode', async ({ renderer, page }) => {
+  await openOutlineDocument(renderer)
     await page.getByRole('button', { name: '切换到源码' }).click()
     const source = page.getByRole('textbox', { name: 'Markdown 源码编辑器' })
     await expect(source).toBeVisible()
@@ -116,8 +96,4 @@ test('reorders sections from the outline in source mode', async () => {
 
     await page.keyboard.press('Control+Z')
     await expect.poll(() => source.inputValue()).toBe(OUTLINE_DOCUMENT)
-  } finally {
-    await app.close()
-    await rm(userDataPath, { recursive: true, force: true })
-  }
 })

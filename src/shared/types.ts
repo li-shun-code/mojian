@@ -209,6 +209,7 @@ export type MenuCommand =
   | 'file.exportUnstyledHtml'
   | 'file.exportPdf'
   | 'file.exportDocx'
+  | 'file.exportPng'
   | 'file.print'
   | 'edit.undo'
   | 'edit.redo'
@@ -270,6 +271,7 @@ export type DesktopBridge = {
   chooseWorkspace: () => Promise<string | null>
   openMarkdownDialog: () => Promise<void>
   openMarkdownPath: (path: string) => Promise<void>
+  takeStartupDocument: () => Promise<OpenedDocument | null>
   listWorkspace: (root: string) => Promise<FileNode[]>
   listWorkspaceAssets: (root: string) => Promise<WorkspaceImageAsset[]>
   searchWorkspace: (root: string, query: string, options: TextSearchOptions) => Promise<WorkspaceSearchResponse>
@@ -283,6 +285,7 @@ export type DesktopBridge = {
   exportHtml: (path: string, html: string) => Promise<boolean>
   exportPdf: (path: string, html: string) => Promise<boolean>
   exportDocx: (path: string, html: string) => Promise<boolean>
+  exportPng: (path: string, dataUrl: string) => Promise<boolean>
   print: () => Promise<boolean>
   writeRecovery: (snapshot: RecoverySnapshot) => Promise<void>
   readRecovery: (path: string) => Promise<RecoverySnapshot | null>

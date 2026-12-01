@@ -14,5 +14,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node"]
   },
-  "include": ["electron.vite.config.ts", "src/main/**/*.ts", "src/preload/**/*.ts", "tests/**/*.ts"]
+  "include": ["vite.tauri.config.ts", "playwright.config.ts", "tests/**/*.ts"]
 }

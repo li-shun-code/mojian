@@ -79,6 +79,10 @@ fn strip_html_tags(html: &str) -> Vec<String> {
     lines
 }
 
+pub fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    decode_base64(input)
+}
+
 pub fn write_minimal_docx(path: &Path, payload: &str) -> Result<(), String> {
     if let Some(b64) = payload.strip_prefix("docx-b64:") {
         let bytes = decode_base64(b64)?;

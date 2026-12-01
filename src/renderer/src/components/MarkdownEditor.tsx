@@ -164,6 +164,7 @@ export type EditorCommands = {
   getHtml: () => string
   getHtmlForExport: (forceLight?: boolean) => Promise<string>
   getHtmlForDocx: () => Promise<string>
+  getPngForExport: () => Promise<string>
   toggleBold: () => void
   toggleItalic: () => void
   toggleStrike: () => void
@@ -1732,6 +1733,38 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
   }, [getHtmlForExport])
 
+  // 整篇 PNG：在离屏容器里渲染完整文档（不受视口高度限制），再按容器实际高度截图
+  const getPngForExport = useCallback(async () => {
+    const body = await getHtmlForExport()
+    const wrapper = document.createElement('div')
+    wrapper.className = 'app-shell mojian-document'
+    wrapper.style.cssText = 'position:fixed;left:-100000px;top:0;width:880px;height:auto;overflow:visible;background:#ffffff;'
+    const container = document.createElement('div')
+    container.className = 'tiptap-editor mojian-document'
+    // 编辑器正文本地启用 content-visibility: auto，离屏渲染时高度会被折叠，必须显式展开才能截取整篇
+    container.style.cssText = 'width:880px;min-height:0;padding:48px;box-sizing:border-box;background:#ffffff;color:#1f2937;content-visibility:visible;'
+    container.innerHTML = body
+    Array.from(container.children).forEach((child) => {
+      if (child instanceof HTMLElement) child.style.contentVisibility = 'visible'
+    })
+    wrapper.append(container)
+    document.body.append(wrapper)
+
+    try {
+      await document.fonts.ready
+      await new Promise((resolve) => window.requestAnimationFrame(resolve))
+      return await toPng(container, {
+        backgroundColor: '#ffffff',
+        pixelRatio: 2,
+        width: 880,
+        height: Math.ceil(container.scrollHeight),
+        style: { maxHeight: 'none', overflow: 'visible' },
+      })
+    } finally {
+      wrapper.remove()
+    }
+  }, [getHtmlForExport])
+
   useImperativeHandle(ref, () => ({
     focus: () => {
       if (mode === 'source') sourceRef.current?.focus()
@@ -1750,6 +1783,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     getHtml: () => editor?.getHTML() ?? '',
     getHtmlForExport,
     getHtmlForDocx,
+    getPngForExport,
     toggleBold: () => editor?.chain().focus().toggleBold().run(),
     toggleItalic: () => editor?.chain().focus().toggleItalic().run(),
     toggleStrike: () => editor?.chain().focus().toggleStrike().run(),
@@ -1988,7 +2022,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       editor.commands.focus()
       return matches.length
     },
-  }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, mode, selectSearchMatch, workspaceRoot])
+  }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, getPngForExport, mode, selectSearchMatch, workspaceRoot])
 
   useEffect(() => {
     if (mode !== 'source') return
