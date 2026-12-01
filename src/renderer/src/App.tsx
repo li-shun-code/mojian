@@ -18,8 +18,9 @@ import {
   Settings,
   X,
 } from 'lucide-react'
-import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
+import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceImageAsset, WorkspaceImageAssetUsage, WorkspaceMarkdownContent, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
 import { FileTree } from '@renderer/components/FileTree'
+import { WorkspaceAssets } from '@renderer/components/WorkspaceAssets'
 import { IconButton } from '@renderer/components/IconButton'
 import { MarkdownEditor, type EditorCommands, type EditorPreview } from '@renderer/components/MarkdownEditor'
 import { getSearchPatternError, type TextSearchOptions } from '@shared/text-search'
@@ -40,10 +41,11 @@ import { buildDocxBase64FromHtml } from '@renderer/utils/docx-export'
 import { downloadDiagram, downloadImage, type ExportFormat } from '@renderer/utils/diagram-export'
 import { DEFAULT_DOCUMENT_THEME_ID, getBuiltInDocumentTheme, scopeDocumentThemeCss } from '@renderer/utils/document-themes'
 import { normalizeDocumentThemeId } from '@shared/document-theme-options'
+import { annotateWorkspaceImageAssets } from '@shared/markdown-image-references'
 import { WELCOME_DOCUMENT_MARKDOWN } from '@renderer/utils/welcome-document'
 import './styles.css'
 
-type SidebarTab = 'files' | 'outline' | 'search'
+type SidebarTab = 'files' | 'outline' | 'search' | 'assets'
 type Theme = 'light' | 'dark'
 type DocumentTab = {
   id: string
@@ -57,6 +59,17 @@ type TabContextMenu = { x: number; y: number; tabId: string }
 
 function normalizeDocumentPath(value: string): string {
   return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function collectWorkspaceMarkdownPaths(nodes: FileNode[]): string[] {
+  return nodes.flatMap((node) => node.kind === 'directory'
+    ? collectWorkspaceMarkdownPaths(node.children ?? [])
+    : [node.path])
+}
+
+function workspaceDocumentPathKey(value: string, root: string): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-z]:[\\/]/i.test(root) || root.includes('\\') ? normalized.toLowerCase() : normalized
 }
 
 const DEFAULT_SIDEBAR_WIDTH = 280
@@ -129,6 +142,10 @@ export function App() {
   const [workspaceSearchResponse, setWorkspaceSearchResponse] = useState<WorkspaceSearchResponse>({ results: [], total: 0, truncated: false })
   const [workspaceSearchLoading, setWorkspaceSearchLoading] = useState(false)
   const [workspaceSearchError, setWorkspaceSearchError] = useState('')
+  const [workspaceAssets, setWorkspaceAssets] = useState<WorkspaceImageAsset[]>([])
+  const [workspaceMarkdownContent, setWorkspaceMarkdownContent] = useState<WorkspaceMarkdownContent[]>([])
+  const [workspaceAssetsLoading, setWorkspaceAssetsLoading] = useState(false)
+  const [workspaceAssetsError, setWorkspaceAssetsError] = useState('')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState<EditorPreview | null>(null)
@@ -152,6 +169,28 @@ export function App() {
   const deferredWorkspaceSearchQuery = useDeferredValue(workspaceSearchQuery)
   const outline = useMemo(() => extractOutline(deferredMarkdown), [deferredMarkdown])
   const stats = useMemo(() => countDocument(deferredMarkdown), [deferredMarkdown])
+  const workspaceAssetInventory = useMemo<WorkspaceImageAssetUsage[]>(() => {
+    if (!workspaceRoot || sidebarTab !== 'assets') return []
+
+    const documentsByPath = new Map(workspaceMarkdownContent.map((document) => [workspaceDocumentPathKey(document.path, workspaceRoot), document]))
+    const rootPrefix = `${workspaceDocumentPathKey(workspaceRoot, workspaceRoot)}/`
+    for (const tab of documentTabs) {
+      if (!tab.path || !workspaceDocumentPathKey(tab.path, workspaceRoot).startsWith(rootPrefix)) continue
+      const content = tab.id === activeTabId
+        ? mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, tab.workspaceRoot)
+        : tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, tab.workspaceRoot)
+      documentsByPath.set(workspaceDocumentPathKey(tab.path, workspaceRoot), { path: tab.path, content })
+    }
+
+    if (activePath && workspaceDocumentPathKey(activePath, workspaceRoot).startsWith(rootPrefix)) {
+      documentsByPath.set(workspaceDocumentPathKey(activePath, workspaceRoot), {
+        path: activePath,
+        content: mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot),
+      })
+    }
+
+    return annotateWorkspaceImageAssets(workspaceAssets, [...documentsByPath.values()], workspaceRoot)
+  }, [activePath, activeTabId, documentTabs, markdown, mode, sidebarTab, workspaceAssets, workspaceMarkdownContent, workspaceRoot])
   const searchMatchCount = searchOpen && deferredSearchQuery
     ? editorRef.current?.countSearchMatches(deferredSearchQuery, searchOptions) ?? 0
     : 0
@@ -192,6 +231,41 @@ export function App() {
       window.clearTimeout(timer)
     }
   }, [deferredWorkspaceSearchQuery, searchOptions, sidebarTab, workspaceRoot])
+
+  useEffect(() => {
+    if (sidebarTab !== 'assets' || !workspaceRoot) return
+
+    let cancelled = false
+    setWorkspaceAssetsLoading(true)
+    setWorkspaceAssetsError('')
+    setWorkspaceAssets([])
+    setWorkspaceMarkdownContent([])
+
+    const rootPath = workspaceDocumentPathKey(workspaceRoot, workspaceRoot)
+    const markdownPaths = collectWorkspaceMarkdownPaths(fileTree)
+      .filter((filePath) => workspaceDocumentPathKey(filePath, workspaceRoot).startsWith(`${rootPath}/`))
+
+    void Promise.all([
+      window.desktop.listWorkspaceAssets(workspaceRoot),
+      Promise.all(markdownPaths.map(async (filePath) => {
+        try {
+          return { path: filePath, content: await window.desktop.readMarkdown(filePath) }
+        } catch {
+          return null
+        }
+      })),
+    ]).then(([assets, documents]) => {
+      if (cancelled) return
+      setWorkspaceAssets(assets)
+      setWorkspaceMarkdownContent(documents.filter((document): document is WorkspaceMarkdownContent => document !== null))
+    }).catch((error: unknown) => {
+      if (!cancelled) setWorkspaceAssetsError(error instanceof Error ? error.message : '工作区图片读取失败')
+    }).finally(() => {
+      if (!cancelled) setWorkspaceAssetsLoading(false)
+    })
+
+    return () => { cancelled = true }
+  }, [fileTree, sidebarTab, workspaceRoot])
 
   const autoOpenedRef = useRef(false)
   const activePathRef = useRef(activePath)
@@ -1395,6 +1469,10 @@ export function App() {
                 <Search size={14} strokeWidth={1.8} aria-hidden="true" />
                 <span>搜索</span>
               </button>
+              <button type="button" role="tab" aria-selected={sidebarTab === 'assets'} className={sidebarTab === 'assets' ? 'is-active' : ''} onClick={() => setSidebarTab('assets')}>
+                <ImageIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>图片</span>
+              </button>
             </div>
             <div className="sidebar-scroll">
               {sidebarTab === 'files' ? (
@@ -1472,6 +1550,16 @@ export function App() {
                 </div>
               ) : sidebarTab === 'outline' ? (
                 <Outline items={outline} activeLine={cursor.line} onSelect={handleOutlineSelect} />
+              ) : sidebarTab === 'assets' ? (
+                <WorkspaceAssets
+                  workspaceRoot={workspaceRoot}
+                  assets={workspaceAssetInventory}
+                  loading={workspaceAssetsLoading}
+                  error={workspaceAssetsError}
+                  onRefresh={() => { if (workspaceRoot) void refreshTree(workspaceRoot) }}
+                  onOpenWorkspace={() => void openWorkspace()}
+                  onOpenDocument={(path) => void openDocument(path)}
+                />
               ) : (
                 <div className="workspace-search">
                   <label className="workspace-search-field">

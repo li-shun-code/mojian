@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   createDirectory,
   createMarkdownFile,
+  listWorkspaceAssets,
   listWorkspace,
   readMarkdown,
   renameNode,
@@ -37,6 +38,26 @@ describe('file service', () => {
     expect(tree).toHaveLength(1)
     expect(tree[0].name).toBe('章节')
     expect(tree[0].children?.[0].name).toBe('第一章.md')
+  })
+
+  it('lists only image files inside the workspace assets directory', async () => {
+    const root = await createWorkspace()
+    await mkdir(path.join(root, 'assets', 'nested'), { recursive: true })
+    await writeFile(path.join(root, 'assets', 'cover.png'), 'image')
+    await writeFile(path.join(root, 'assets', 'nested', 'diagram.svg'), '<svg />')
+    await writeFile(path.join(root, 'assets', 'readme.md'), '# assets')
+    await writeFile(path.join(root, 'outside.png'), 'not an asset')
+
+    const assets = await listWorkspaceAssets(root)
+
+    expect(assets.map((asset) => asset.relativePath)).toEqual([
+      'assets/cover.png',
+      'assets/nested/diagram.svg',
+    ])
+    expect(assets[0]).toMatchObject({
+      name: 'cover.png',
+      path: path.join(root, 'assets', 'cover.png'),
+    })
   })
 
   it('rejects paths outside the selected workspace', async () => {
