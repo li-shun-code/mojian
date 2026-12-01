@@ -383,6 +383,29 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .workspace-search-excerpt { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .workspace-search-excerpt mark { padding: 0 1px; border-radius: 2px; color: var(--accent-contrast); background: var(--accent); }
 
+.workspace-assets { display: flex; min-height: 100%; flex-direction: column; gap: 9px; user-select: text; }
+.workspace-assets-header { display: flex; min-height: 28px; align-items: center; justify-content: space-between; gap: 8px; color: var(--subtle); font-size: 11px; }
+.workspace-assets-header button { display: grid; width: 26px; height: 26px; place-items: center; border: 1px solid transparent; border-radius: 6px; color: var(--muted); background: transparent; }
+.workspace-assets-header button:hover { border-color: var(--border); color: var(--text); background: var(--surface); }
+.workspace-assets-header button:focus-visible, .workspace-asset-usage button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.workspace-assets-status { color: var(--subtle); font-size: 12px; line-height: 1.5; }
+.workspace-assets-status.is-error { color: var(--danger, #b42318); }
+.workspace-assets-empty { display: flex; min-height: 160px; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--subtle); text-align: center; }
+.workspace-assets-empty p { margin: 0; font-size: 12px; line-height: 1.5; }
+.workspace-assets-list { display: grid; gap: 7px; }
+.workspace-asset { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: start; gap: 9px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.workspace-asset-preview { display: block; width: 56px; height: 48px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-soft); object-fit: contain; }
+.workspace-asset-details { display: grid; min-width: 0; gap: 3px; }
+.workspace-asset-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 5px; }
+.workspace-asset-heading strong { overflow: hidden; color: var(--text); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-asset-status { flex: 0 0 auto; padding: 2px 5px; border-radius: 999px; color: var(--accent); background: var(--accent-soft); font-size: 9px; line-height: 1.4; }
+.workspace-asset.is-unreferenced .workspace-asset-status { color: var(--muted); background: var(--surface-soft); }
+.workspace-asset-path { overflow: hidden; color: var(--subtle); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-asset-usage { display: grid; min-width: 0; gap: 2px; margin-top: 3px; }
+.workspace-asset-usage > span { color: var(--muted); font-size: 10px; }
+.workspace-asset-usage button { overflow: hidden; width: 100%; padding: 2px 0; border: 0; color: var(--accent); background: transparent; font-size: 10px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-asset-usage button:hover { text-decoration: underline; }
+
 .sidebar-scroll, .editor-scroll, .source-editor, .tiptap-editor pre, .preview-stage, .ai-messages, .ai-history, .code-output-body {
   scrollbar-color: var(--scrollbar-thumb) transparent;
   scrollbar-gutter: stable;

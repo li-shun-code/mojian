@@ -7,6 +7,7 @@ import type {
   DocumentVersion,
   DocumentVersionSummary,
   WorkspaceSelection,
+  WorkspaceImageAsset,
   UpdateState,
 } from '../shared/types'
 
@@ -15,6 +16,7 @@ const desktopBridge: DesktopBridge = {
   openMarkdownDialog: () => ipcRenderer.invoke('file:open-dialog') as Promise<void>,
   openMarkdownPath: (path) => ipcRenderer.invoke('file:open-path', path) as Promise<void>,
   listWorkspace: (root) => ipcRenderer.invoke('workspace:list', root) as Promise<WorkspaceSelection['tree']>,
+  listWorkspaceAssets: (root) => ipcRenderer.invoke('asset:list', root) as Promise<WorkspaceImageAsset[]>,
   searchWorkspace: (root, query, options) => ipcRenderer.invoke('workspace:search', root, query, options),
   openDefaultAppsSettings: () => ipcRenderer.invoke('system:open-default-apps') as Promise<boolean>,
   readMarkdown: (path) => ipcRenderer.invoke('file:read', path) as Promise<string>,

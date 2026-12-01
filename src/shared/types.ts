@@ -9,6 +9,26 @@ export type FileNode = {
   children?: FileNode[]
 }
 
+export type WorkspaceImageAsset = {
+  name: string
+  path: string
+  relativePath: string
+}
+
+export type WorkspaceMarkdownContent = {
+  path: string
+  content: string
+}
+
+export type WorkspaceImageReference = {
+  path: string
+  relativePath: string
+}
+
+export type WorkspaceImageAssetUsage = WorkspaceImageAsset & {
+  referencedBy: WorkspaceImageReference[]
+}
+
 export type DocumentState = {
   path: string
   markdown: string
@@ -250,6 +270,7 @@ export type DesktopBridge = {
   openMarkdownDialog: () => Promise<void>
   openMarkdownPath: (path: string) => Promise<void>
   listWorkspace: (root: string) => Promise<FileNode[]>
+  listWorkspaceAssets: (root: string) => Promise<WorkspaceImageAsset[]>
   searchWorkspace: (root: string, query: string, options: TextSearchOptions) => Promise<WorkspaceSearchResponse>
   openDefaultAppsSettings: () => Promise<boolean>
   readMarkdown: (path: string) => Promise<string>

@@ -5,6 +5,7 @@ import {
   markdownForEditor,
   markdownFromEditor,
 } from '../src/renderer/src/utils/markdown'
+import { annotateWorkspaceImageAssets, extractMarkdownImageSources } from '../src/shared/markdown-image-references'
 
 describe('markdown helpers', () => {
   it('extracts ordered outline entries from headings', () => {
@@ -33,5 +34,50 @@ describe('markdown helpers', () => {
 
     expect(editorContent).toContain('file:///C:/docs/notes/assets/cover%20image.png')
     expect(markdownFromEditor(editorContent, root)).toBe(source)
+  })
+
+  it('finds local image links and ignores code examples and remote images', () => {
+    expect(extractMarkdownImageSources([
+      '![cover](assets/cover.png)',
+      '![spaced](<assets/second image.jpg>)',
+      '![reference][diagram]',
+      '[diagram]: assets/diagram.svg',
+      '![shortcut]',
+      '[shortcut]: assets/shortcut.jpg',
+      '![collapsed][]',
+      '[collapsed]: assets/collapsed.webp',
+      '<img src="assets/html.webp">',
+      '`![inline](assets/inline.png)`',
+      '```md',
+      '![example](assets/example.png)',
+      '```',
+      '![remote](https://example.com/remote.png)',
+      '![embedded](data:image/png;base64,abc)',
+    ].join('\n'))).toEqual([
+      'assets/cover.png',
+      'assets/second image.jpg',
+      'assets/diagram.svg',
+      'assets/shortcut.jpg',
+      'assets/collapsed.webp',
+      'assets/html.webp',
+    ])
+  })
+
+  it('matches relative and file URL image paths to assets and lists their documents', () => {
+    const assets = [
+      { name: 'cover image.png', path: 'C:\\notes\\assets\\cover image.png', relativePath: 'assets/cover image.png' },
+      { name: 'draft.png', path: 'C:\\notes\\assets\\draft.png', relativePath: 'assets/draft.png' },
+    ]
+
+    const inventory = annotateWorkspaceImageAssets(assets, [
+      { path: 'C:\\notes\\docs\\guide.md', content: '![cover](../assets/cover%20image.png)' },
+      { path: 'C:\\notes\\draft.md', content: '![draft](file:///C:/notes/assets/draft.png)' },
+      { path: 'C:\\notes\\absolute.md', content: '![draft](C:\\notes\\assets\\draft.png)' },
+    ], 'C:\\notes')
+
+    expect(inventory.map((asset) => asset.referencedBy.map((document) => document.relativePath))).toEqual([
+      ['docs/guide.md'],
+      ['absolute.md', 'draft.md'],
+    ])
   })
 })

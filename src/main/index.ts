@@ -10,6 +10,7 @@ import {
   createMarkdownFile,
   isMarkdownPath,
   listWorkspace,
+  listWorkspaceAssets,
   searchWorkspace,
   readMarkdown,
   renameNode,
@@ -650,6 +651,13 @@ function registerIpc(): void {
   ipcMain.handle('asset:copy', async (event, sourcePath: string, root: string) => {
     if (!isTrustedSender(event.sender)) throw new Error('未授权的请求')
     return copyImageAsset(sourcePath, root)
+  })
+
+  ipcMain.handle('asset:list', async (event, root: string) => {
+    const state = stateForSender(event.sender)
+    if (!state) throw new Error('未授权的请求')
+    if (!state.workspaceRoot || path.resolve(root) !== state.workspaceRoot) throw new Error('工作区已更改，请重新浏览资源')
+    return listWorkspaceAssets(state.workspaceRoot)
   })
 
   ipcMain.handle('file:export-html', async (event, sourcePath: string, html: string) => {

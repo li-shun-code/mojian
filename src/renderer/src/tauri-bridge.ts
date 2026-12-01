@@ -7,6 +7,7 @@ import type {
   OpenedDocument,
   UpdateState,
   WorkspaceSelection,
+  WorkspaceImageAsset,
 } from '@shared/types'
 
 function subscribe<T>(eventName: string, callback: (value: T) => void): () => void {
@@ -34,6 +35,7 @@ export function installTauriDesktopBridge(): void {
     openMarkdownDialog: () => invoke('open_markdown_dialog'),
     openMarkdownPath: (path) => invoke('open_markdown_path', { path }),
     listWorkspace: (root) => invoke('list_workspace', { root }),
+    listWorkspaceAssets: (root) => invoke<WorkspaceImageAsset[]>('list_workspace_assets', { root }),
     searchWorkspace: (root, query, options) => invoke('search_workspace', { root, query, options }),
     openDefaultAppsSettings: () => invoke('open_default_apps_settings'),
     readMarkdown: (path) => invoke('read_markdown', { path }),

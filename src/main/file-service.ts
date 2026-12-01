@@ -1,6 +1,6 @@
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { FileNode } from '../shared/types'
+import type { FileNode, WorkspaceImageAsset } from '../shared/types'
 import { findTextMatches, getSearchPatternError, type TextSearchOptions } from '../shared/text-search'
 
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdown', '.mkdn', '.mkd'])
@@ -81,6 +81,48 @@ export async function listWorkspace(root: string): Promise<FileNode[]> {
   }
 
   return readDirectory(resolvedRoot)
+}
+
+export async function listWorkspaceAssets(root: string): Promise<WorkspaceImageAsset[]> {
+  const resolvedRoot = path.resolve(root)
+  const rootStats = await stat(resolvedRoot)
+  if (!rootStats.isDirectory()) {
+    throw new Error('工作区必须是文件夹')
+  }
+
+  const assetsDirectory = path.join(resolvedRoot, 'assets')
+  let assetsStats
+  try {
+    assetsStats = await lstat(assetsDirectory)
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return []
+    throw error
+  }
+  if (!assetsStats.isDirectory()) return []
+
+  async function collectImagePaths(directory: string): Promise<string[]> {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const paths: string[] = []
+    for (const entry of entries) {
+      const entryPath = path.join(directory, entry.name)
+      if (entry.isDirectory()) paths.push(...await collectImagePaths(entryPath))
+      else if (entry.isFile() && isImagePath(entryPath)) paths.push(entryPath)
+    }
+    return paths
+  }
+
+  const paths = await collectImagePaths(assetsDirectory)
+  return paths
+    .map((assetPath) => ({
+      name: path.basename(assetPath),
+      path: assetPath,
+      relativePath: path.relative(resolvedRoot, assetPath).split(path.sep).join('/'),
+    }))
+    .sort((left, right) => {
+      const leftPath = left.relativePath.toLowerCase()
+      const rightPath = right.relativePath.toLowerCase()
+      return leftPath < rightPath ? -1 : leftPath > rightPath ? 1 : 0
+    })
 }
 
 export async function searchWorkspace(root: string, query: string, options: TextSearchOptions) {

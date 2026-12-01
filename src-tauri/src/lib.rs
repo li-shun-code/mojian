@@ -99,7 +99,7 @@ use types::{
     AppSettings, DocumentThemeSummary, DocumentVersion,
     DocumentVersionSummary, EnvStatus, ExecutionRequest, ExecutionResult, FileNode,
     ImportedDocumentTheme, OpenedDocument, RecoverySnapshot, TextSearchOptions, UpdateState,
-    WorkspaceSearchResponse, WorkspaceSelection,
+    WorkspaceImageAsset, WorkspaceSearchResponse, WorkspaceSelection,
 };
 
 #[tauri::command]
@@ -169,6 +169,11 @@ fn watch_document_path(
 #[tauri::command]
 fn list_workspace(root: String) -> Vec<FileNode> {
     workspace::list_workspace_tree(Path::new(&root))
+}
+
+#[tauri::command]
+fn list_workspace_assets(root: String) -> Result<Vec<WorkspaceImageAsset>, String> {
+    workspace::list_workspace_assets(Path::new(&root))
 }
 
 #[tauri::command]
@@ -537,6 +542,7 @@ pub fn run() {
             open_markdown_path,
             watch_document_path,
             list_workspace,
+            list_workspace_assets,
             search_workspace,
             open_default_apps_settings,
             read_markdown,

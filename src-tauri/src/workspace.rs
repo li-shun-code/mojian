@@ -1,4 +1,7 @@
-use crate::types::{FileNode, TextSearchOptions, WorkspaceSearchResponse, WorkspaceSearchResult};
+use crate::types::{
+    FileNode, TextSearchOptions, WorkspaceImageAsset, WorkspaceSearchResponse,
+    WorkspaceSearchResult,
+};
 use regex::{Regex, RegexBuilder};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,6 +10,7 @@ use std::process::Command;
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "mkd"];
 const SKIP_DIRS: &[&str] = &["node_modules", ".git", "target", "dist", "out", ".next"];
 const MAX_SEARCH_RESULTS: usize = 300;
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
 
 pub fn is_markdown_path(path: &Path) -> bool {
     path.extension()
@@ -50,6 +54,64 @@ pub fn list_workspace_tree(root: &Path) -> Vec<FileNode> {
     files.sort_by_key(|a| a.name.to_lowercase());
     dirs.extend(files);
     dirs
+}
+
+pub fn list_workspace_assets(root: &Path) -> Result<Vec<WorkspaceImageAsset>, String> {
+    if !root.is_dir() {
+        return Err("工作区必须是文件夹".to_string());
+    }
+
+    let assets_dir = root.join("assets");
+    let assets_metadata = match fs::symlink_metadata(&assets_dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !assets_metadata.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    fn collect_assets(
+        root: &Path,
+        directory: &Path,
+        out: &mut Vec<WorkspaceImageAsset>,
+    ) -> Result<(), String> {
+        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(|error| error.to_string())?;
+            if file_type.is_dir() {
+                collect_assets(root, &path, out)?;
+            } else if file_type.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(|extension| IMAGE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+                    .unwrap_or(false)
+            {
+                let relative_path = path
+                    .strip_prefix(root)
+                    .map_err(|error| error.to_string())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(WorkspaceImageAsset {
+                    name: entry.file_name().to_string_lossy().to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    relative_path,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    let mut assets = Vec::new();
+    collect_assets(root, &assets_dir, &mut assets)?;
+    assets.sort_by(|left, right| {
+        left.relative_path
+            .to_lowercase()
+            .cmp(&right.relative_path.to_lowercase())
+    });
+    Ok(assets)
 }
 
 fn build_search_regex(query: &str, options: &TextSearchOptions) -> Result<Regex, String> {
@@ -243,5 +305,29 @@ mod tests {
         if let Some(path) = resolved {
             assert!(!path.starts_with(r"\\?\"), "unexpected UNC prefix: {path}");
         }
+    }
+
+    #[test]
+    fn lists_only_images_inside_the_workspace_assets_directory() {
+        let root = std::env::temp_dir().join(format!("mojian-assets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let assets = root.join("assets");
+        let nested = assets.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(assets.join("cover.png"), b"image").unwrap();
+        fs::write(nested.join("diagram.svg"), b"<svg />").unwrap();
+        fs::write(assets.join("readme.md"), b"# assets").unwrap();
+        fs::write(root.join("outside.png"), b"not an asset").unwrap();
+
+        let listed = list_workspace_assets(&root).unwrap();
+
+        assert_eq!(
+            listed
+                .iter()
+                .map(|asset| asset.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["assets/cover.png", "assets/nested/diagram.svg"]
+        );
+        let _ = fs::remove_dir_all(root);
     }
 }
