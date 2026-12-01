@@ -126,3 +126,15 @@ export function buildExportHtml(title: string, body: string, documentThemeCss = 
   <body><article class="mojian-document">${body}</article></body>
 </html>`
 }
+
+export function buildUnstyledExportHtml(title: string, body: string): string {
+  const safeTitle = title.replace(/[<>]/g, '')
+  return `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>${safeTitle}</title>
+  </head>
+  <body><article class="mojian-document">${body}</article></body>
+</html>`
+}
