@@ -36,6 +36,67 @@ export function extractOutline(markdown: string): OutlineItem[] {
   })
 }
 
+export type OutlineMovePosition = 'before' | 'after'
+
+/**
+ * 在 Markdown 源码中重排同级标题章节。
+ * 一次移动包含被移动标题直到下一个同级或更高级标题之前的全部内容，子标题层级保持不变。
+ * 目标与源级别不同、索引越界或位置未变化时返回 null。
+ */
+export function moveOutlineSection(
+  markdown: string,
+  sourceIndex: number,
+  targetIndex: number,
+  position: OutlineMovePosition,
+): string | null {
+  const items = extractOutline(markdown)
+  const source = items[sourceIndex]
+  const target = items[targetIndex]
+  if (!source || !target || sourceIndex === targetIndex) return null
+  if (source.level !== target.level) return null
+
+  const rawLines = markdown.split(/\r?\n/)
+  const documentTail: string[] = []
+  while (rawLines.length > 0 && !rawLines[rawLines.length - 1].trim()) documentTail.unshift(rawLines.pop() ?? '')
+  const lines = rawLines
+
+  const startOf = (index: number) => items[index].line - 1
+  // 章节止于下一个同级或更高级标题之前，因此被移动的章节自然带上全部子章节
+  const endOf = (index: number) => {
+    const next = items.findIndex((item, position) => position > index && item.level <= items[index].level)
+    return next >= 0 ? startOf(next) : lines.length
+  }
+
+  const sourceStart = startOf(sourceIndex)
+  const sourceEnd = endOf(sourceIndex)
+  const targetStart = startOf(targetIndex)
+  const targetEnd = endOf(targetIndex)
+  // 同级章节的区间必然互不包含；若包含则说明目标位于被移动章节内部，属于非法放置
+  if (targetStart > sourceStart && targetStart < sourceEnd) return null
+
+  const block = lines.slice(sourceStart, sourceEnd)
+  while (block.length > 0 && !block[block.length - 1].trim()) block.pop()
+
+  const rest = [...lines.slice(0, sourceStart), ...lines.slice(sourceEnd)]
+  const removed = sourceEnd - sourceStart
+  const shift = (position_: number) => (position_ > sourceStart ? position_ - removed : position_)
+  const insertAt = position === 'after' ? shift(targetEnd) : shift(targetStart)
+  if (insertAt < 0 || insertAt > rest.length) return null
+
+  // 重建时章节之间统一用一个空行分隔，避免移动后两段贴在一起
+  const moved = [...rest.slice(0, insertAt), ...block, ...rest.slice(insertAt)]
+  const nextLines = [...moved]
+  while (nextLines.length > 0 && !nextLines[nextLines.length - 1].trim()) nextLines.pop()
+  const separated: string[] = []
+  nextLines.forEach((line, index) => {
+    if (index > 0 && /^\s{0,3}#{1,6}\s/.test(line) && separated[separated.length - 1].trim()) separated.push('')
+    separated.push(line)
+  })
+
+  const nextMarkdown = [...separated, ...documentTail].join('\n')
+  return nextMarkdown === markdown ? null : nextMarkdown
+}
+
 export function countDocument(markdown: string): DocumentStats {
   const visibleText = markdown
     .replace(/```[\s\S]*?```/g, '')

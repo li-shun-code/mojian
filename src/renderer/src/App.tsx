@@ -36,7 +36,7 @@ import {
   extractOutline,
   markdownFromEditor,
 } from '@renderer/utils/markdown'
-import type { OutlineItem } from '@renderer/utils/markdown'
+import type { OutlineItem, OutlineMovePosition } from '@renderer/utils/markdown'
 import { buildDocxBase64FromHtml } from '@renderer/utils/docx-export'
 import { downloadDiagram, downloadImage, type ExportFormat } from '@renderer/utils/diagram-export'
 import { DEFAULT_DOCUMENT_THEME_ID, getBuiltInDocumentTheme, scopeDocumentThemeCss } from '@renderer/utils/document-themes'
@@ -931,6 +931,17 @@ export function App() {
     if (headingIndex >= 0) editorRef.current?.selectHeading(headingIndex, item.line)
   }, [outline])
 
+  const handleOutlineMove = useCallback((item: OutlineItem, target: OutlineItem, position: OutlineMovePosition) => {
+    // 用当前内容而不是延迟大纲计算标题序号，避免快速编辑后拖动到错误章节
+    const liveOutline = extractOutline(markdown)
+    const headingIndex = liveOutline.findIndex((candidate) => candidate.id === item.id)
+    const targetHeadingIndex = liveOutline.findIndex((candidate) => candidate.id === target.id)
+    if (headingIndex < 0 || targetHeadingIndex < 0) return
+    if (editorRef.current?.moveSection(headingIndex, targetHeadingIndex, position)) {
+      showNotice(position === 'after' ? `已将「${item.text}」移到「${target.text}」之后` : `已将「${item.text}」移到「${target.text}」之前`)
+    }
+  }, [markdown, showNotice])
+
   const handleNavigateLink = useCallback(async (href: string) => {
     if (!href) return
 
@@ -1549,7 +1560,7 @@ export function App() {
                   ) : null}
                 </div>
               ) : sidebarTab === 'outline' ? (
-                <Outline items={outline} activeLine={cursor.line} onSelect={handleOutlineSelect} />
+                <Outline items={outline} activeLine={cursor.line} onSelect={handleOutlineSelect} onMove={handleOutlineMove} />
               ) : sidebarTab === 'assets' ? (
                 <WorkspaceAssets
                   workspaceRoot={workspaceRoot}

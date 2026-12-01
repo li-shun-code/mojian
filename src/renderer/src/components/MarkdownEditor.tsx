@@ -22,6 +22,7 @@ import mermaid from 'mermaid'
 import { toPng } from 'html-to-image'
 import { common, createLowlight } from 'lowlight'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import { Fragment } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import { TableMap } from '@tiptap/pm/tables'
 import { looksLikeMarkdown, sanitizePastedContent, shouldAutoLinkTarget } from '@renderer/utils/paste-sanitize'
@@ -58,7 +59,7 @@ import {
 } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import type { AiSelection, MarkdownMode } from '@shared/types'
-import { markdownForEditor, markdownFromEditor } from '@renderer/utils/markdown'
+import { markdownForEditor, markdownFromEditor, moveOutlineSection, type OutlineMovePosition } from '@renderer/utils/markdown'
 import { findTextMatches, getSearchPatternError, replaceTextMatch, type TextSearchMatch, type TextSearchOptions } from '@shared/text-search'
 
 function isDarkUiActive(): boolean {
@@ -186,6 +187,7 @@ export type EditorCommands = {
   replaceDocument: (markdown: string) => void
   selectLine: (line: number) => void
   selectHeading: (headingIndex: number, sourceLine: number) => void
+  moveSection: (headingIndex: number, targetHeadingIndex: number, position: OutlineMovePosition) => boolean
   countSearchMatches: (query: string, options: TextSearchOptions) => number
   findText: (query: string, options: TextSearchOptions, backwards?: boolean) => { index: number; total: number } | null
   getSearchPatternError: (query: string, options: TextSearchOptions) => string | null
@@ -1881,6 +1883,49 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           block: 'center',
         })
       })
+    },
+    moveSection: (headingIndex, targetHeadingIndex, position) => {
+      if (mode === 'source') {
+        const source = sourceRef.current
+        if (!source) return false
+        const nextMarkdown = moveOutlineSection(source.value, headingIndex, targetHeadingIndex, position)
+        if (nextMarkdown === null) return false
+        source.focus()
+        source.setSelectionRange(0, source.value.length)
+        // 通过 execCommand 写入，使一次章节移动成为源码编辑器的单个撤销步骤
+        return document.execCommand('insertText', false, nextMarkdown)
+      }
+      if (!editor) return false
+
+      const doc = editor.state.doc
+      const blocks: ProseMirrorNode[] = []
+      doc.forEach((node) => { blocks.push(node) })
+      const headingBlocks = blocks.flatMap((node, index) => (node.type.name === 'heading' ? [index] : []))
+      const levelAt = (blockIndex: number) => blocks[blockIndex].attrs.level as number
+
+      const sourceBlock = headingBlocks[headingIndex]
+      const targetBlock = headingBlocks[targetHeadingIndex]
+      if (sourceBlock === undefined || targetBlock === undefined || sourceBlock === targetBlock) return false
+      if (levelAt(sourceBlock) !== levelAt(targetBlock)) return false
+
+      // 章节止于下一个同级或更高级标题之前，因此被移动的章节自然带上全部子章节
+      const sectionEnd = headingBlocks.find((index) => index > sourceBlock && levelAt(index) <= levelAt(sourceBlock)) ?? blocks.length
+      const targetEnd = headingBlocks.find((index) => index > targetBlock && levelAt(index) <= levelAt(targetBlock)) ?? blocks.length
+      if (targetBlock < sectionEnd && targetBlock > sourceBlock) return false
+
+      const reordered = [...blocks]
+      const section = reordered.splice(sourceBlock, sectionEnd - sourceBlock)
+      const anchor = reordered.indexOf(blocks[position === 'after' ? targetEnd - 1 : targetBlock])
+      if (anchor < 0) return false
+      reordered.splice(position === 'after' ? anchor + 1 : anchor, 0, ...section)
+
+      const transaction = editor.state.tr.replaceWith(0, doc.content.size, Fragment.fromArray(reordered))
+      if (transaction.doc.eq(doc)) return false
+      const movedStart = reordered.slice(0, reordered.indexOf(section[0])).reduce((total, node) => total + node.nodeSize, 0)
+      transaction.setSelection(TextSelection.near(transaction.doc.resolve(Math.min(movedStart + 1, transaction.doc.content.size))))
+      editor.view.dispatch(transaction)
+      editor.commands.focus()
+      return true
     },
     countSearchMatches: (query, options) => getCurrentSearchMatches(query, options).length,
     findText: (query, options, backwards = false) => {

@@ -1,11 +1,17 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ListTree } from 'lucide-react'
-import type { OutlineItem } from '@renderer/utils/markdown'
+import type { OutlineItem, OutlineMovePosition } from '@renderer/utils/markdown'
 
 type OutlineProps = {
   items: OutlineItem[]
   activeLine: number
   onSelect: (item: OutlineItem) => void
+  onMove: (item: OutlineItem, target: OutlineItem, position: OutlineMovePosition) => void
+}
+
+type DropTarget = {
+  id: string
+  position: OutlineMovePosition
 }
 
 type OutlineNode = {
@@ -65,13 +71,36 @@ type OutlineNodeRowProps = {
   expandedIds: Set<string>
   onToggle: (id: string) => void
   onSelect: (item: OutlineItem) => void
+  draggingId: string | null
+  dropTarget: DropTarget | null
+  onDragStart: (item: OutlineItem) => void
+  onDragOverRow: (item: OutlineItem, position: OutlineMovePosition) => void
+  onDropRow: (item: OutlineItem, position: OutlineMovePosition) => void
+  onDragEnd: () => void
 }
 
-function OutlineNodeRow({ node, depth, activeHeadingId, expandedIds, onToggle, onSelect }: OutlineNodeRowProps) {
+function OutlineNodeRow({
+  node,
+  depth,
+  activeHeadingId,
+  expandedIds,
+  onToggle,
+  onSelect,
+  draggingId,
+  dropTarget,
+  onDragStart,
+  onDragOverRow,
+  onDropRow,
+  onDragEnd,
+}: OutlineNodeRowProps) {
   const { item, children } = node
   const hasChildren = children.length > 0
   const expanded = hasChildren && expandedIds.has(item.id)
   const isActive = activeHeadingId === item.id
+  const isDragging = draggingId === item.id
+
+  // 仅在拖动同为该级别的行时显示放置提示，避免出现非法同级移动
+  const dropPosition = dropTarget?.id === item.id && draggingId !== item.id ? dropTarget.position : null
 
   return (
     <div role="treeitem" aria-expanded={hasChildren ? expanded : undefined}>
@@ -90,10 +119,28 @@ function OutlineNodeRow({ node, depth, activeHeadingId, expandedIds, onToggle, o
         )}
         <button
           type="button"
-          className={`outline-row${item.level === 1 ? ' is-level-1' : ''}${isActive ? ' is-active' : ''}`}
+          className={`outline-row${item.level === 1 ? ' is-level-1' : ''}${isActive ? ' is-active' : ''}${isDragging ? ' is-dragging' : ''}${dropPosition ? ` is-drop-${dropPosition}` : ''}`}
           aria-current={isActive ? 'location' : undefined}
+          aria-grabbed={isDragging || undefined}
+          draggable
           onClick={() => onSelect(item)}
-          title={`跳转到第 ${item.line} 行`}
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', item.id)
+            onDragStart(item)
+          }}
+          onDragOver={(event) => {
+            event.preventDefault()
+            const rect = event.currentTarget.getBoundingClientRect()
+            onDragOverRow(item, event.clientY - rect.top < rect.height / 2 ? 'before' : 'after')
+          }}
+          onDrop={(event) => {
+            event.preventDefault()
+            const rect = event.currentTarget.getBoundingClientRect()
+            onDropRow(item, event.clientY - rect.top < rect.height / 2 ? 'before' : 'after')
+          }}
+          onDragEnd={onDragEnd}
+          title={`跳转到第 ${item.line} 行，可拖拽调整同级章节顺序`}
         >
           <span>{item.text}</span>
         </button>
@@ -109,6 +156,12 @@ function OutlineNodeRow({ node, depth, activeHeadingId, expandedIds, onToggle, o
               expandedIds={expandedIds}
               onToggle={onToggle}
               onSelect={onSelect}
+              draggingId={draggingId}
+              dropTarget={dropTarget}
+              onDragStart={onDragStart}
+              onDragOverRow={onDragOverRow}
+              onDropRow={onDropRow}
+              onDragEnd={onDragEnd}
             />
           ))}
         </div>
@@ -117,11 +170,13 @@ function OutlineNodeRow({ node, depth, activeHeadingId, expandedIds, onToggle, o
   )
 }
 
-function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
+function OutlineImpl({ items, activeLine, onSelect, onMove }: OutlineProps) {
   const tree = useMemo(() => buildTree(items), [items])
   const expandableIds = useMemo(() => collectExpandableIds(tree), [tree])
   const activeHeadingId = useMemo(() => findActiveHeadingId(items, activeLine), [items, activeLine])
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set<string>())
+  const [dragging, setDragging] = useState<OutlineItem | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
 
   useEffect(() => {
     if (!activeHeadingId) return
@@ -148,6 +203,24 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
 
   const toggleAll = () => {
     setExpandedIds(allExpanded ? new Set<string>() : new Set<string>(expandableIds))
+  }
+
+  const resetDrag = () => {
+    setDragging(null)
+    setDropTarget(null)
+  }
+
+  const handleDragOverRow = (target: OutlineItem, position: OutlineMovePosition) => {
+    if (!dragging || dragging.id === target.id || dragging.level !== target.level) {
+      if (dropTarget !== null) setDropTarget(null)
+      return
+    }
+    setDropTarget((prev) => (prev?.id === target.id && prev.position === position ? prev : { id: target.id, position }))
+  }
+
+  const handleDropRow = (target: OutlineItem, position: OutlineMovePosition) => {
+    if (dragging && dragging.id !== target.id && dragging.level === target.level) onMove(dragging, target, position)
+    resetDrag()
   }
 
   if (items.length === 0) {
@@ -184,6 +257,12 @@ function OutlineImpl({ items, activeLine, onSelect }: OutlineProps) {
             expandedIds={expandedIds}
             onToggle={toggle}
             onSelect={onSelect}
+            draggingId={dragging?.id ?? null}
+            dropTarget={dropTarget}
+            onDragStart={setDragging}
+            onDragOverRow={handleDragOverRow}
+            onDropRow={handleDropRow}
+            onDragEnd={resetDrag}
           />
         ))}
       </div>

@@ -4,6 +4,7 @@ import {
   extractOutline,
   markdownForEditor,
   markdownFromEditor,
+  moveOutlineSection,
 } from '../src/renderer/src/utils/markdown'
 import { annotateWorkspaceImageAssets, extractMarkdownImageSources } from '../src/shared/markdown-image-references'
 
@@ -79,5 +80,63 @@ describe('markdown helpers', () => {
       ['docs/guide.md'],
       ['absolute.md', 'draft.md'],
     ])
+  })
+
+  describe('moveOutlineSection', () => {
+    const document = ['# 一', '', '一的正文', '', '## 一个子标题', '', '子标题正文', '', '# 二', '', '二的正文'].join('\n')
+    // 大纲索引：0 = 一（1 级），1 = 一个子标题（2 级），2 = 二（1 级）
+    const movedSections = [
+      '# 二',
+      '',
+      '二的正文',
+      '',
+      '# 一',
+      '',
+      '一的正文',
+      '',
+      '## 一个子标题',
+      '',
+      '子标题正文',
+    ].join('\n')
+
+    it('moves a whole section including its subsections before a sibling heading', () => {
+      expect(moveOutlineSection(document, 2, 0, 'before')).toBe(movedSections)
+    })
+
+    it('moves a section after a later sibling heading', () => {
+      expect(moveOutlineSection(document, 0, 2, 'after')).toBe(movedSections)
+    })
+
+    it('rejects moves across different heading levels', () => {
+      expect(moveOutlineSection(document, 0, 1, 'after')).toBeNull()
+      expect(moveOutlineSection(document, 1, 0, 'before')).toBeNull()
+    })
+
+    it('rejects moves onto the same heading or out of range', () => {
+      expect(moveOutlineSection(document, 0, 0, 'after')).toBeNull()
+      expect(moveOutlineSection(document, 0, 9, 'after')).toBeNull()
+    })
+
+    it('keeps content before the first heading in place', () => {
+      expect(moveOutlineSection('前言\n\n# 一\n\n甲\n\n# 二\n\n乙', 1, 0, 'before')).toBe('前言\n\n# 二\n\n乙\n\n# 一\n\n甲')
+    })
+
+    it('keeps heading levels and subsection nesting unchanged after a move', () => {
+      const moved = moveOutlineSection(document, 2, 0, 'before')
+      expect(moved).not.toBeNull()
+      expect(extractOutline(moved ?? '').map((item) => [item.text, item.level])).toEqual([
+        ['二', 1],
+        ['一', 1],
+        ['一个子标题', 2],
+      ])
+    })
+
+    it('treats a section as ending before the next same-or-higher level heading', () => {
+      const nested = '# 一\n\n## 甲\n\n甲的正文\n\n### 细节\n\n细节正文\n\n## 乙\n\n乙的正文\n\n# 二\n\n二的正文'
+      // 大纲索引：0 = 一，1 = 甲，2 = 细节，3 = 乙，4 = 二
+      expect(moveOutlineSection(nested, 3, 1, 'before')).toBe(
+        '# 一\n\n## 乙\n\n乙的正文\n\n## 甲\n\n甲的正文\n\n### 细节\n\n细节正文\n\n# 二\n\n二的正文',
+      )
+    })
   })
 })
