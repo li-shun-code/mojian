@@ -206,6 +206,7 @@ export type MenuCommand =
   | 'file.save'
   | 'file.saveAs'
   | 'file.exportHtml'
+  | 'file.exportUnstyledHtml'
   | 'file.exportPdf'
   | 'file.exportDocx'
   | 'file.print'
