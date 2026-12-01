@@ -699,6 +699,12 @@ function registerIpc(): void {
     })
     if (result.canceled || !result.filePath) return false
 
+    const encodedDocx = html.startsWith('docx-b64:') ? html.slice('docx-b64:'.length) : null
+    if (encodedDocx !== null) {
+      await writeFile(result.filePath, Buffer.from(encodedDocx, 'base64'))
+      return true
+    }
+
     const htmlWithImages = await inlineLocalImageSources(html)
     const document = await HTMLtoDOCX(htmlWithImages, null, {
       title: path.basename(sourcePath, path.extname(sourcePath)),
