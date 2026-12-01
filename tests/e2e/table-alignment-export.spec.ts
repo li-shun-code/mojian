@@ -8,6 +8,7 @@ import path from 'node:path'
 test('HTML and Word exports keep Markdown table column alignment', async () => {
   const userDataPath = await mkdtemp(path.join(os.tmpdir(), 'markdown-desk-table-export-e2e-'))
   const htmlPath = path.join(userDataPath, 'aligned-table.html')
+  const unstyledHtmlPath = path.join(userDataPath, 'aligned-table-unstyled.html')
   const docxPath = path.join(userDataPath, 'aligned-table.docx')
   const app = await electron.launch({ args: [`--user-data-dir=${userDataPath}`, path.resolve('.')] })
 
@@ -44,6 +45,25 @@ test('HTML and Word exports keep Markdown table column alignment', async () => {
     expect(html).toMatch(/<th[^>]*style="[^"]*text-align:\s*left/)
     expect(html).toMatch(/<th[^>]*style="[^"]*text-align:\s*right/)
     expect(html).toMatch(/<th[^>]*style="[^"]*text-align:\s*center/)
+
+    await app.evaluate(({ BrowserWindow, dialog }, outputPath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: outputPath })
+      BrowserWindow.getAllWindows()[0]?.webContents.send('menu-command', 'file.exportUnstyledHtml')
+    }, unstyledHtmlPath)
+    await expect.poll(async () => {
+      try {
+        await readFile(unstyledHtmlPath)
+        return 'created'
+      } catch {
+        return 'pending'
+      }
+    }, { timeout: 30_000 }).toBe('created')
+
+    const unstyledHtml = await readFile(unstyledHtmlPath, 'utf8')
+    expect(unstyledHtml).not.toContain('<style>')
+    expect(unstyledHtml).toMatch(/<th[^>]*style="[^"]*text-align:\s*left/)
+    expect(unstyledHtml).toMatch(/<th[^>]*style="[^"]*text-align:\s*right/)
+    expect(unstyledHtml).toMatch(/<th[^>]*style="[^"]*text-align:\s*center/)
 
     await app.evaluate(({ BrowserWindow, dialog }, outputPath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: outputPath })
