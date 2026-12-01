@@ -1,6 +1,6 @@
 import { _electron as electron } from 'playwright'
 import { expect, test } from '@playwright/test'
-import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -119,6 +119,80 @@ test('supports Typora-style shortcuts and table context actions', async () => {
     await page.locator('td').first().click({ button: 'right' })
     await page.getByRole('menuitem', { name: '删除表格' }).click()
     await expect(page.locator('table')).toHaveCount(0)
+  } finally {
+    await app.close()
+    await rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('aligns a table column and keeps its Markdown separator marker', async () => {
+  const { app: launchedApp, userDataPath } = await launchTestApp()
+  let app = launchedApp
+  const documentPath = path.join(userDataPath, 'table-alignment-e2e.md')
+  try {
+    const page = await app.firstWindow()
+    await expect(page.locator('.app-shell')).toBeVisible({ timeout: 15_000 })
+
+    await app.evaluate(({ BrowserWindow }, document) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.send('document-opened', document)
+    }, {
+      path: documentPath,
+      content: '| Name | Status | Count |\n| --- | --- | --- |\n| Editor | Ready | 12 |\n| Export | Done | 3 |',
+    })
+
+    await expect(page.getByText('Editor', { exact: true })).toBeVisible()
+    const table = page.locator('.tiptap-editor table').filter({ hasText: 'Editor' })
+    await expect(table).toBeVisible()
+    await table.locator('th').nth(1).click()
+    const alignmentControls = page.getByRole('group', { name: '表格列对齐' })
+    await expect(alignmentControls).toBeVisible()
+    await alignmentControls.getByRole('button', { name: '右对齐当前列' }).click()
+    await table.locator('th').nth(2).click()
+    await alignmentControls.getByRole('button', { name: '居中当前列' }).click()
+    await table.locator('th').nth(0).click()
+    await alignmentControls.getByRole('button', { name: '左对齐当前列' }).click()
+
+    await expect(table.locator('tr').first().locator('th').nth(0)).toHaveCSS('text-align', 'left')
+    await expect(table.locator('tr').first().locator('th').nth(1)).toHaveCSS('text-align', 'right')
+    await expect(table.locator('tr').first().locator('th').nth(2)).toHaveCSS('text-align', 'center')
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(0)).toHaveCSS('text-align', 'left')
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(1)).toHaveCSS('text-align', 'right')
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(2)).toHaveCSS('text-align', 'center')
+
+    await page.getByRole('button', { name: '切换到源码' }).click()
+    const sourceEditor = page.getByRole('textbox', { name: 'Markdown 源码编辑器' })
+    const markdown = await sourceEditor.inputValue()
+    const separator = markdown.split(/\r?\n/).find((line) => /^\|.*\|$/.test(line) && line.includes('-'))
+    expect(separator).toBeDefined()
+    const markers = separator!.slice(1, -1).split('|').map((cell) => cell.trim())
+    expect(markers).toHaveLength(3)
+    expect(markers[0]).toMatch(/^:-{3,}$/)
+    expect(markers[1]).toMatch(/^-{3,}:$/)
+    expect(markers[2]).toMatch(/^:-{3,}:$/)
+
+    await page.getByRole('button', { name: '切换到所见即所得' }).click()
+    await expect(table.locator('tr').first().locator('th').nth(0)).toHaveCSS('text-align', 'left')
+    await expect(table.locator('tr').first().locator('th').nth(1)).toHaveCSS('text-align', 'right')
+    await expect(table.locator('tr').first().locator('th').nth(2)).toHaveCSS('text-align', 'center')
+    await expect(table.locator('tbody tr').nth(1).locator('td').nth(1)).toHaveCSS('text-align', 'right')
+
+    await page.keyboard.press('Control+s')
+    await expect.poll(async () => {
+      try {
+        return await readFile(documentPath, 'utf8')
+      } catch {
+        return ''
+      }
+    }).toMatch(/:-{3,}:/)
+
+    await app.close()
+    app = await electron.launch({ args: [`--user-data-dir=${userDataPath}`, path.resolve('.'), documentPath] })
+    const reopenedPage = await app.firstWindow()
+    const reopenedTable = reopenedPage.locator('.tiptap-editor table').filter({ hasText: 'Editor' })
+    await expect(reopenedTable.locator('tr').first().locator('th').nth(0)).toHaveCSS('text-align', 'left')
+    await expect(reopenedTable.locator('tr').first().locator('th').nth(1)).toHaveCSS('text-align', 'right')
+    await expect(reopenedTable.locator('tr').first().locator('th').nth(2)).toHaveCSS('text-align', 'center')
+    await expect(reopenedTable.locator('tbody tr').nth(1).locator('td').nth(1)).toHaveCSS('text-align', 'right')
   } finally {
     await app.close()
     await rm(userDataPath, { recursive: true, force: true })

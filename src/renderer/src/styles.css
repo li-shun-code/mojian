@@ -4391,6 +4391,9 @@ kbd {
   color: var(--accent);
   background: var(--accent-soft);
 }
+.table-quick-bar-separator { width: 1px; height: 16px; margin: 0 3px; background: var(--border); }
+.table-quick-align-group { display: inline-flex; align-items: center; gap: 2px; }
+.table-quick-bar .table-quick-align-button { display: inline-flex; width: 23px; height: 23px; align-items: center; justify-content: center; padding: 2px; }
 
 /* ==========================================================================
    Quick Open & Link Prompt Dialogs

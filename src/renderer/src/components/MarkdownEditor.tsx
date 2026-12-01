@@ -23,8 +23,12 @@ import { toPng } from 'html-to-image'
 import { common, createLowlight } from 'lowlight'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
+import { TableMap } from '@tiptap/pm/tables'
 import { looksLikeMarkdown, sanitizePastedContent, shouldAutoLinkTarget } from '@renderer/utils/paste-sanitize'
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Bold,
   CheckSquare,
   Code,
@@ -1341,6 +1345,36 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
   const [tableBarPos, setTableBarPos] = useState<{ x: number; y: number } | null>(null)
 
+  const alignCurrentTableColumn = useCallback((alignment: 'left' | 'center' | 'right') => {
+    if (!editor) return
+    const { $from } = editor.state.selection
+    let tableDepth = $from.depth
+    let cellDepth = $from.depth
+    while (tableDepth > 0 && $from.node(tableDepth).type.name !== 'table') tableDepth -= 1
+    while (cellDepth > 0 && !['tableCell', 'tableHeader'].includes($from.node(cellDepth).type.name)) cellDepth -= 1
+    if (tableDepth === 0 || cellDepth === 0) return
+
+    const table = $from.node(tableDepth)
+    const tableStart = $from.start(tableDepth)
+    const cellStart = $from.before(cellDepth)
+    const tableMap = TableMap.get(table)
+    const column = tableMap.findCell(cellStart - tableStart).left
+    const cellPositions = new Set<number>()
+    const transaction = editor.state.tr
+
+    for (let row = 0; row < tableMap.height; row += 1) {
+      const cellPosition = tableStart + tableMap.map[row * tableMap.width + column]
+      if (cellPositions.has(cellPosition)) continue
+      cellPositions.add(cellPosition)
+      const cell = transaction.doc.nodeAt(cellPosition)
+      if (!cell || cell.attrs.align === alignment) continue
+      transaction.setNodeMarkup(cellPosition, undefined, { ...cell.attrs, align: alignment })
+    }
+
+    if (transaction.docChanged) editor.view.dispatch(transaction)
+    editor.commands.focus()
+  }, [editor])
+
   const filteredSlashCommands = useMemo(() => {
     if (!slashState) return []
     const q = slashState.query.trim().toLowerCase()
@@ -1439,7 +1473,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           if (tableEl) {
             const rect = tableEl.getBoundingClientRect()
             setTableBarPos({
-              x: Math.min(window.innerWidth - 220, Math.max(16, rect.right - 210)),
+              x: Math.min(window.innerWidth - 260, Math.max(16, rect.right - 250)),
               y: Math.min(window.innerHeight - 72, rect.bottom + 6),
             })
           } else {
@@ -2065,6 +2099,12 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()}>+列</button>
           <button type="button" onClick={() => editor.chain().focus().deleteRow().run()}>删行</button>
           <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()}>删列</button>
+          <span className="table-quick-bar-separator" aria-hidden="true" />
+          <div className="table-quick-align-group" role="group" aria-label="表格列对齐">
+            <button type="button" className="table-quick-align-button" aria-label="左对齐当前列" title="左对齐当前列" onClick={() => alignCurrentTableColumn('left')}><AlignLeft size={13} /></button>
+            <button type="button" className="table-quick-align-button" aria-label="居中当前列" title="居中当前列" onClick={() => alignCurrentTableColumn('center')}><AlignCenter size={13} /></button>
+            <button type="button" className="table-quick-align-button" aria-label="右对齐当前列" title="右对齐当前列" onClick={() => alignCurrentTableColumn('right')}><AlignRight size={13} /></button>
+          </div>
         </div>
       )}
 
