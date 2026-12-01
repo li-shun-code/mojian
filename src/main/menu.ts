@@ -76,6 +76,7 @@ export function buildApplicationMenu(
         command('另存为…', 'file.saveAs', 'Ctrl+Shift+S'),
         { type: 'separator' },
         command('导出为 HTML…', 'file.exportHtml'),
+        command('导出无样式 HTML…', 'file.exportUnstyledHtml'),
         command('导出为 PDF…', 'file.exportPdf'),
         command('导出为 Word…', 'file.exportDocx'),
         command('打印…', 'file.print', 'Ctrl+P'),

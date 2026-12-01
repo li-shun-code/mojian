@@ -30,6 +30,7 @@ import { VersionHistoryModal } from '@renderer/components/VersionHistoryModal'
 import { ContextMenu, type ContextMenuItem } from '@renderer/components/ContextMenu'
 import {
   buildExportHtml,
+  buildUnstyledExportHtml,
   countDocument,
   extractOutline,
   markdownFromEditor,
@@ -789,7 +790,7 @@ export function App() {
     window.setTimeout(() => editorRef.current?.focus(), 0)
   }, [markdown, mode])
 
-  const exportDocument = useCallback(async (kind: 'html' | 'pdf' | 'docx') => {
+  const exportDocument = useCallback(async (kind: 'html' | 'unstyled-html' | 'pdf' | 'docx') => {
     try {
       if (mode === 'source') {
         editorRef.current?.loadMarkdown(markdown)
@@ -805,7 +806,9 @@ export function App() {
         return
       }
 
-      const html = buildExportHtml(documentTitle, body, documentThemeCss)
+      const html = kind === 'unstyled-html'
+        ? buildUnstyledExportHtml(documentTitle, body)
+        : buildExportHtml(documentTitle, body, documentThemeCss)
       if (kind === 'pdf') {
         const iframe = document.createElement('iframe')
         iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;'
@@ -827,7 +830,7 @@ export function App() {
       }
 
       const exported = await window.desktop.exportHtml(activePath || '未命名.md', html)
-      if (exported) showNotice('已导出为 HTML')
+      if (exported) showNotice(kind === 'unstyled-html' ? '已导出为无样式 HTML' : '已导出为 HTML')
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '导出失败')
     }
@@ -972,6 +975,7 @@ export function App() {
       case 'file.save': void saveDocument(); break
       case 'file.saveAs': void saveAs(); break
       case 'file.exportHtml': void exportDocument('html'); break
+      case 'file.exportUnstyledHtml': void exportDocument('unstyled-html'); break
       case 'file.exportPdf': void exportDocument('pdf'); break
       case 'file.exportDocx': void exportDocument('docx'); break
       case 'file.print': void window.desktop.print(); break

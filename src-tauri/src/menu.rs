@@ -16,6 +16,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &MenuItem::with_id(app, "file.saveAs", "另存为…", true, Some("CmdOrCtrl+Shift+S"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "file.exportHtml", "导出 HTML…", true, None::<&str>)?,
+            &MenuItem::with_id(app, "file.exportUnstyledHtml", "导出无样式 HTML…", true, None::<&str>)?,
             &MenuItem::with_id(app, "file.exportPdf", "导出 PDF…", true, None::<&str>)?,
             &MenuItem::with_id(app, "file.exportDocx", "导出 Word (.docx)…", true, None::<&str>)?,
             &MenuItem::with_id(app, "file.print", "打印…", true, Some("CmdOrCtrl+P"))?,
