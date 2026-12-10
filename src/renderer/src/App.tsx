@@ -40,6 +40,7 @@ import type { OutlineItem, OutlineMovePosition } from '@renderer/utils/markdown'
 import { buildDocxBase64FromHtml } from '@renderer/utils/docx-export'
 import { downloadDiagram, downloadImage, type ExportFormat } from '@renderer/utils/diagram-export'
 import { DEFAULT_DOCUMENT_THEME_ID, getBuiltInDocumentTheme, scopeDocumentThemeCss } from '@renderer/utils/document-themes'
+import { loadEditorPreferences, saveEditorPreferences, type EditorPreferences } from '@renderer/utils/editor-preferences'
 import { normalizeDocumentThemeId } from '@shared/document-theme-options'
 import { annotateWorkspaceImageAssets } from '@shared/markdown-image-references'
 import { WELCOME_DOCUMENT_MARKDOWN } from '@renderer/utils/welcome-document'
@@ -116,10 +117,28 @@ export function App() {
   const [resizingPanel, setResizingPanel] = useState<'sidebar' | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   const [wideEditor, setWideEditor] = useState(() => localStorage.getItem('markdown-desk-wide-editor') === 'on')
+  const [preferences, setPreferences] = useState<EditorPreferences>(() => loadEditorPreferences())
+  const handlePreferencesChange = useCallback((next: EditorPreferences) => {
+    setPreferences(next)
+    saveEditorPreferences(next)
+  }, [])
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('markdown-desk-recent-files')
+      const parsed = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, 20) : []
+    } catch {
+      return []
+    }
+  })
+  const [selectedText, setSelectedText] = useState('')
   const [quickOpenOpen, setQuickOpenOpen] = useState(false)
   const [quickOpenQuery, setQuickOpenQuery] = useState('')
   const [linkPromptOpen, setLinkPromptOpen] = useState(false)
   const [linkPromptUrl, setLinkPromptUrl] = useState('https://')
+  const [imagePromptOpen, setImagePromptOpen] = useState(false)
+  const [imagePromptUrl, setImagePromptUrl] = useState('')
+  const [imagePromptAlt, setImagePromptAlt] = useState('')
   const [wordCountOpen, setWordCountOpen] = useState(false)
   const [typewriterMode, setTypewriterMode] = useState(() => localStorage.getItem('markdown-desk-typewriter') === 'on')
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('markdown-desk-theme') as Theme | null) ?? 'light')
@@ -155,7 +174,7 @@ export function App() {
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('runners')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance')
   const [runnerDialog, setRunnerDialog] = useState<{ language: string; code: string; workingDirectory?: string } | null>(null)
   const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' })
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
@@ -169,6 +188,7 @@ export function App() {
   const deferredWorkspaceSearchQuery = useDeferredValue(workspaceSearchQuery)
   const outline = useMemo(() => extractOutline(deferredMarkdown), [deferredMarkdown])
   const stats = useMemo(() => countDocument(deferredMarkdown), [deferredMarkdown])
+  const selectionStats = useMemo(() => (selectedText.trim() ? countDocument(selectedText) : null), [selectedText])
   const workspaceAssetInventory = useMemo<WorkspaceImageAssetUsage[]>(() => {
     if (!workspaceRoot || sidebarTab !== 'assets') return []
 
@@ -278,6 +298,12 @@ export function App() {
 
   const rememberRecent = useCallback((filePath: string) => {
     try { localStorage.setItem('markdown-desk-last-file', filePath) } catch { /* ignore */ }
+    setRecentFiles((prev) => {
+      const norm = normalizeDocumentPath(filePath)
+      const next = [filePath, ...prev.filter((item) => normalizeDocumentPath(item) !== norm)].slice(0, 20)
+      try { localStorage.setItem('markdown-desk-recent-files', JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
   }, [])
 
   const showNotice = useCallback((message: string) => {
@@ -303,7 +329,7 @@ export function App() {
     })
   }, [activePath, activeTabId, markdown, mode, savedMarkdown, workspaceRoot])
 
-  const handleOpenSettings = useCallback((tab: SettingsTab = 'runners') => {
+  const handleOpenSettings = useCallback((tab: SettingsTab = 'appearance') => {
     setSettingsTab(tab)
     setSettingsOpen(true)
   }, [])
@@ -331,6 +357,13 @@ export function App() {
     if (mode !== 'wysiwyg') return
     setLinkPromptUrl('https://')
     setLinkPromptOpen(true)
+  }, [mode])
+
+  const insertImagePrompt = useCallback(() => {
+    if (mode !== 'wysiwyg') return
+    setImagePromptUrl('')
+    setImagePromptAlt('')
+    setImagePromptOpen(true)
   }, [mode])
 
   const toggleWideEditor = useCallback(() => {
@@ -1082,12 +1115,18 @@ export function App() {
   const handleMenuCommand = useCallback((command: MenuCommand) => {
     if (typeof command !== 'string') {
       if (command.type === 'theme.select') setDocumentThemeId(command.themeId)
+      else if (command.type === 'file.openRecent') void openDocument(command.path)
       return
     }
     switch (command) {
       case 'file.new': newDocument(); break
       case 'file.openFolder': void openWorkspace(); break
       case 'file.open': void window.desktop.openMarkdownDialog(); break
+      case 'file.quickOpen': setQuickOpenQuery(''); setQuickOpenOpen(true); break
+      case 'file.revealInFolder':
+        if (activePath) void window.desktop.revealInFolder(activePath)
+        else showNotice('当前文档尚未保存到本地')
+        break
       case 'file.save': void saveDocument(); break
       case 'file.saveAs': void saveAs(); break
       case 'file.exportHtml': void exportDocument('html'); break
@@ -1096,22 +1135,25 @@ export function App() {
       case 'file.exportDocx': void exportDocument('docx'); break
       case 'file.exportPng': void exportDocument('png'); break
       case 'file.print': void window.desktop.print(); break
-      case 'edit.undo':
-        if (mode === 'wysiwyg') editorRef.current?.undo()
-        else document.execCommand('undo')
-        break
-      case 'edit.redo':
-        if (mode === 'wysiwyg') editorRef.current?.redo()
-        else document.execCommand('redo')
-        break
+      case 'edit.undo': editorRef.current?.undo(); break
+      case 'edit.redo': editorRef.current?.redo(); break
       case 'edit.cut': document.execCommand('cut'); break
       case 'edit.copy': document.execCommand('copy'); break
+      case 'edit.copyAsMarkdown':
+        void editorRef.current?.copyAsMarkdown().then(() => showNotice('已复制为 Markdown')).catch(() => showNotice('复制失败'))
+        break
+      case 'edit.copyAsHtml':
+        void editorRef.current?.copyAsHtml().then(() => showNotice('已复制为 HTML')).catch(() => showNotice('复制失败'))
+        break
       case 'edit.paste':
         void navigator.clipboard.readText().then((text) => {
           if (text) editorRef.current?.replaceSelection(text)
         }).catch(() => {
           document.execCommand('paste')
         })
+        break
+      case 'edit.pastePlainText':
+        void editorRef.current?.pasteAsPlainText().catch(() => document.execCommand('paste'))
         break
       case 'edit.selectAll': document.execCommand('selectAll'); break
       case 'edit.find': openSearch(false); break
@@ -1124,20 +1166,39 @@ export function App() {
         break
       case 'format.bold': editorRef.current?.toggleBold(); break
       case 'format.italic': editorRef.current?.toggleItalic(); break
+      case 'format.underline': editorRef.current?.toggleUnderline(); break
       case 'format.strike': editorRef.current?.toggleStrike(); break
+      case 'format.highlight': editorRef.current?.toggleHighlight(); break
+      case 'format.superscript': editorRef.current?.toggleSuperscript(); break
+      case 'format.subscript': editorRef.current?.toggleSubscript(); break
       case 'format.inlineCode': editorRef.current?.toggleInlineCode(); break
+      case 'format.link': insertLink(); break
+      case 'format.image': insertImagePrompt(); break
+      case 'format.clearFormat': editorRef.current?.clearFormatting(); break
       case 'paragraph.heading1': editorRef.current?.setHeading(1); break
       case 'paragraph.heading2': editorRef.current?.setHeading(2); break
       case 'paragraph.heading3': editorRef.current?.setHeading(3); break
+      case 'paragraph.heading4': editorRef.current?.setHeading(4); break
+      case 'paragraph.heading5': editorRef.current?.setHeading(5); break
+      case 'paragraph.heading6': editorRef.current?.setHeading(6); break
+      case 'paragraph.paragraph': editorRef.current?.setParagraph(); break
+      case 'paragraph.increaseHeading': editorRef.current?.increaseHeadingLevel(); break
+      case 'paragraph.decreaseHeading': editorRef.current?.decreaseHeadingLevel(); break
       case 'paragraph.table': editorRef.current?.insertTable(); break
       case 'paragraph.bulletList': editorRef.current?.toggleBulletList(); break
       case 'paragraph.orderedList': editorRef.current?.toggleOrderedList(); break
       case 'paragraph.taskList': editorRef.current?.toggleTaskList(); break
       case 'paragraph.blockquote': editorRef.current?.toggleBlockquote(); break
       case 'paragraph.codeBlock': editorRef.current?.toggleCodeBlock(); break
+      case 'paragraph.mathBlock': editorRef.current?.insertMathBlock(); break
+      case 'paragraph.toc': editorRef.current?.insertToc(); break
+      case 'paragraph.yamlFrontMatter': editorRef.current?.insertYamlFrontMatter(); break
       case 'paragraph.horizontalRule': editorRef.current?.insertHorizontalRule(); break
       case 'view.toggleSidebar': toggleSidebar(); break
       case 'view.toggleOutline': setSidebarTab('outline'); setSidebarOpen(true); break
+      case 'view.toggleFiles': setSidebarTab('files'); setSidebarOpen(true); break
+      case 'view.toggleSearch': openWorkspaceSearch(); break
+      case 'view.toggleAssets': setSidebarTab('assets'); setSidebarOpen(true); break
       case 'view.toggleSource': toggleMode(); break
       case 'view.toggleFocus': setFocusMode((current) => !current); break
       case 'view.toggleTypewriter': setTypewriterMode((current) => !current); break
@@ -1146,10 +1207,10 @@ export function App() {
       case 'view.resetZoom': setZoom(1); break
       case 'help.shortcuts': setShortcutsOpen(true); break
       case 'help.welcomeDocument': openWelcomeDocument(); break
-      case 'settings.open': handleOpenSettings('runners'); break
+      case 'settings.open': handleOpenSettings('appearance'); break
       case 'settings.openTheme': handleOpenSettings('theme'); break
     }
-  }, [exportDocument, handleOpenSettings, mode, newDocument, openSearch, openWelcomeDocument, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, showNotice, toggleMode, toggleSidebar])
+  }, [activePath, exportDocument, handleOpenSettings, insertImagePrompt, insertLink, newDocument, openDocument, openSearch, openWelcomeDocument, openWorkspace, openWorkspaceSearch, saveAs, saveDocument, showNotice, toggleMode, toggleSidebar])
 
   useEffect(() => {
     localStorage.setItem('markdown-desk-theme', theme)
@@ -1380,6 +1441,7 @@ export function App() {
       if (event.key === 'Escape' && shortcutsOpen) { event.preventDefault(); setShortcutsOpen(false); return }
       if (event.key === 'Escape' && quickOpenOpen) { event.preventDefault(); setQuickOpenOpen(false); return }
       if (event.key === 'Escape' && linkPromptOpen) { event.preventDefault(); setLinkPromptOpen(false); return }
+      if (event.key === 'Escape' && imagePromptOpen) { event.preventDefault(); setImagePromptOpen(false); return }
       if (event.key === 'F8') { event.preventDefault(); setFocusMode((current) => !current); return }
       if (event.key === 'F9') { event.preventDefault(); setTypewriterMode((current) => !current); return }
       if (event.key === 'F3' && searchQuery) { event.preventDefault(); handleFind(event.shiftKey); return }
@@ -1402,23 +1464,40 @@ export function App() {
       if (key === 'l' && event.shiftKey) { event.preventDefault(); toggleSidebar(); return }
       if (key === 'p' && event.shiftKey) { event.preventDefault(); setQuickOpenQuery(''); setQuickOpenOpen(true); return }
       if (key === 'p' && !event.shiftKey) { event.preventDefault(); void window.desktop.print(); return }
-      if (key === ',' && !event.shiftKey) { event.preventDefault(); handleOpenSettings('runners'); return }
+      if (key === ',' && !event.shiftKey) { event.preventDefault(); handleOpenSettings('appearance'); return }
       if (key === '=' || key === '+') { event.preventDefault(); setZoom((current) => Math.min(1.25, current + 0.05)); return }
       if (key === '-') { event.preventDefault(); setZoom((current) => Math.max(0.8, current - 0.05)); return }
-      if (key === '0' && !event.shiftKey) {
+      if (event.shiftKey && event.code === 'Digit0') { event.preventDefault(); setZoom(1); return }
+      if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); setSidebarTab('outline'); setSidebarOpen(true); return }
+      if (event.shiftKey && event.code === 'Digit2') { event.preventDefault(); setSidebarTab('files'); setSidebarOpen(true); return }
+      if (event.shiftKey && event.code === 'Digit3') { event.preventDefault(); openWorkspaceSearch(); return }
+      if (event.shiftKey && event.code === 'Digit4') { event.preventDefault(); setSidebarTab('assets'); setSidebarOpen(true); return }
+      if (key === 'v' && event.shiftKey && !isTextField) {
         event.preventDefault()
-        setZoom(1)
+        void editorRef.current?.pasteAsPlainText()
         return
       }
 
       if (mode !== 'wysiwyg' || isTextField) return
+      if (key === '0' && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        editorRef.current?.setParagraph()
+        return
+      }
       if (/^[1-6]$/.test(key) && !event.shiftKey && !event.altKey) {
         event.preventDefault()
         editorRef.current?.setHeading(Number(key) as 1 | 2 | 3 | 4 | 5 | 6)
         return
       }
+      if (key === ']' && !event.shiftKey) { event.preventDefault(); editorRef.current?.increaseHeadingLevel(); return }
+      if (key === '[' && !event.shiftKey) { event.preventDefault(); editorRef.current?.decreaseHeadingLevel(); return }
       if (key === 'b' && !event.shiftKey) { event.preventDefault(); editorRef.current?.toggleBold(); return }
       if (key === 'i' && !event.shiftKey) { event.preventDefault(); editorRef.current?.toggleItalic(); return }
+      if (key === 'i' && event.shiftKey) { event.preventDefault(); insertImagePrompt(); return }
+      if (key === 'u' && !event.shiftKey) { event.preventDefault(); editorRef.current?.toggleUnderline(); return }
+      if (key === '\\' && !event.shiftKey) { event.preventDefault(); editorRef.current?.clearFormatting(); return }
+      if (key === 't' && !event.shiftKey) { event.preventDefault(); editorRef.current?.insertTable(); return }
+      if (key === 'm' && event.shiftKey) { event.preventDefault(); editorRef.current?.insertMathBlock(); return }
       if (key === 'k' && !event.shiftKey) { event.preventDefault(); insertLink(); return }
       if (key === 'x' && event.shiftKey) { event.preventDefault(); editorRef.current?.toggleStrike(); return }
       if (key === 'k' && event.shiftKey) { event.preventDefault(); editorRef.current?.toggleCodeBlock(); return }
@@ -1431,7 +1510,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleFind, handleOpenSettings, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
+  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
   const lineCount = useMemo(() => (deferredMarkdown ? deferredMarkdown.split(/\r?\n/).length : 0), [deferredMarkdown])
@@ -1453,10 +1532,22 @@ export function App() {
         action: () => void activateDocumentTab(tab.id),
       })
     }
+    for (const recentPath of recentFiles) {
+      const norm = normalizeDocumentPath(recentPath)
+      if (seenPaths.has(norm)) continue
+      seenPaths.add(norm)
+      items.push({
+        key: `recent:${recentPath}`,
+        label: recentPath.split(/[\\/]/).pop() ?? recentPath,
+        sub: `最近打开 · ${recentPath}`,
+        action: () => void openDocument(recentPath),
+      })
+    }
     const walk = (nodes: FileNode[]) => {
       for (const node of nodes) {
         if (node.kind === 'directory' && node.children) walk(node.children)
         else if (node.kind === 'file' && !seenPaths.has(normalizeDocumentPath(node.path))) {
+          seenPaths.add(normalizeDocumentPath(node.path))
           const rel = workspaceRoot ? node.path.replace(workspaceRoot, '').replace(/^[\\/]+/, '') : node.path
           items.push({
             key: `file:${node.path}`,
@@ -1471,14 +1562,16 @@ export function App() {
     const q = quickOpenQuery.trim().toLowerCase()
     if (!q) return items.slice(0, 20)
     return items.filter((item) => item.label.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)).slice(0, 20)
-  }, [activateDocumentTab, documentTabs, fileTree, openDocument, quickOpenQuery, workspaceRoot])
+  }, [activateDocumentTab, documentTabs, fileTree, openDocument, quickOpenQuery, recentFiles, workspaceRoot])
 
   return (
     <div
-      className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}${wideEditor ? ' is-wide-editor' : ''}`}
+      className={`app-shell theme-${theme}${focusMode ? ' is-focus-mode' : ''}${sidebarOpen ? '' : ' is-sidebar-closed'}${wideEditor ? ' is-wide-editor' : ''}${preferences.showCodeLineNumbers ? '' : ' hide-code-line-numbers'}${preferences.autoHideSingleTab && documentTabs.length <= 1 ? ' is-single-tab-hidden' : ''}`}
       data-document-theme={documentThemeId}
       style={{
         '--editor-zoom': zoom,
+        '--editor-font-size': `${preferences.fontSize}px`,
+        '--editor-width': `${wideEditor ? 1260 : preferences.editorMaxWidth}px`,
         '--sidebar-width': `${sidebarWidth}px`,
       } as CSSProperties}
       onDragOver={(event) => {
@@ -1778,9 +1871,11 @@ export function App() {
                 scrollPositionKey={activePath || null}
                 enableTypewriter={typewriterMode}
                 focusMode={focusMode}
+                preferences={preferences}
                 onMarkdownChange={setMarkdown}
                 onSourceChange={setMarkdown}
                 onCursorChange={setCursor}
+                onSelectionChange={setSelectedText}
                 onDropImage={handleDropImage}
                 onOpenPreview={handleOpenPreview}
                 onNavigateLink={handleNavigateLink}
@@ -1789,52 +1884,59 @@ export function App() {
             </article>
           </div>
 
-          <footer className="status-bar">
-            <div className="status-controls">
-              <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
-              <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
-              <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
-              <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
-              <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
-              <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
-              <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('runners')} />
-            </div>
-            <span className="status-spacer" />
-            <div className="status-info">
-              <div className="word-count-wrap">
-                <button
-                  type="button"
-                  className={`status-pill-btn${wordCountOpen ? ' is-accent' : ''}`}
-                  aria-expanded={wordCountOpen}
-                  title="点击查看详细字数统计"
-                  onClick={() => setWordCountOpen((current) => !current)}
-                >
-                  {stats.words.toLocaleString()} 词
-                </button>
-                {wordCountOpen && (
-                  <div className="word-count-popover" role="dialog" aria-label="文档统计">
-                    <div className="word-count-row"><span>词数</span><strong>{stats.words.toLocaleString()}</strong></div>
-                    <div className="word-count-row"><span>字符数</span><strong>{stats.characters.toLocaleString()}</strong></div>
-                    <div className="word-count-row"><span>行数</span><strong>{lineCount.toLocaleString()}</strong></div>
-                    <div className="word-count-row"><span>段落数</span><strong>{paragraphCount.toLocaleString()}</strong></div>
-                    <div className="word-count-row"><span>预计阅读</span><strong>约 {readingMinutes} 分钟</strong></div>
-                  </div>
-                )}
+          {preferences.showStatusBar && (
+            <footer className="status-bar">
+              <div className="status-controls">
+                <IconButton icon={sidebarOpen ? ChevronLeft : PanelLeft} label={sidebarOpen ? '隐藏侧栏' : '显示侧栏'} onClick={toggleSidebar} active={sidebarOpen} />
+                <IconButton icon={Code2} label={mode === 'source' ? '切换到所见即所得' : '切换到源码'} onClick={toggleMode} active={mode === 'source'} />
+                <IconButton icon={Focus} label={focusMode ? '退出专注模式 (F8)' : '专注模式 (F8)'} onClick={() => setFocusMode((current) => !current)} active={focusMode} />
+                <IconButton icon={AlignCenter} label={typewriterMode ? '关闭打字机模式 (F9)' : '打字机模式 (F9)'} onClick={() => setTypewriterMode((current) => !current)} active={typewriterMode} />
+                <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
+                <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
+                <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('appearance')} />
               </div>
-              <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
-              {Math.round(zoom * 100) !== 100 && (
-                <button
-                  type="button"
-                  className="status-pill-btn is-accent"
-                  title="点击恢复 100% 缩放"
-                  onClick={() => setZoom(1)}
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-              )}
-              {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
-            </div>
-          </footer>
+              <span className="status-spacer" />
+              <div className="status-info">
+                <div className="word-count-wrap">
+                  <button
+                    type="button"
+                    className={`status-pill-btn${wordCountOpen ? ' is-accent' : ''}`}
+                    aria-expanded={wordCountOpen}
+                    title="点击查看详细字数统计"
+                    onClick={() => setWordCountOpen((current) => !current)}
+                  >
+                    {selectionStats
+                      ? `已选 ${selectionStats.words.toLocaleString()} 词 / 共 ${stats.words.toLocaleString()} 词`
+                      : `${stats.words.toLocaleString()} 词`}
+                  </button>
+                  {wordCountOpen && (
+                    <div className="word-count-popover" role="dialog" aria-label="文档统计">
+                      {selectionStats && (
+                        <div className="word-count-row"><span>已选</span><strong>{selectionStats.words.toLocaleString()} 词 · {selectionStats.characters.toLocaleString()} 字符</strong></div>
+                      )}
+                      <div className="word-count-row"><span>词数</span><strong>{stats.words.toLocaleString()}</strong></div>
+                      <div className="word-count-row"><span>字符数</span><strong>{stats.characters.toLocaleString()}</strong></div>
+                      <div className="word-count-row"><span>行数</span><strong>{lineCount.toLocaleString()}</strong></div>
+                      <div className="word-count-row"><span>段落数</span><strong>{paragraphCount.toLocaleString()}</strong></div>
+                      <div className="word-count-row"><span>预计阅读</span><strong>约 {readingMinutes} 分钟</strong></div>
+                    </div>
+                  )}
+                </div>
+                <span>第 {cursor.line} 行，第 {cursor.column} 列</span>
+                {Math.round(zoom * 100) !== 100 && (
+                  <button
+                    type="button"
+                    className="status-pill-btn is-accent"
+                    title="点击恢复 100% 缩放"
+                    onClick={() => setZoom(1)}
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                )}
+                {activePath && <span className={`autosave-status is-${autoSaveStatus}`} role="status">{autoSaveStatus === 'pending' ? '等待自动保存' : autoSaveStatus === 'saving' ? '正在保存…' : autoSaveStatus === 'error' ? '自动保存失败' : '已保存'}</span>}
+              </div>
+            </footer>
+          )}
         </section>
       </div>
 
@@ -1912,30 +2014,28 @@ export function App() {
             </div>
             <div className="shortcut-list">
               {[
-                ['保存', 'Ctrl + S'],
-                ['另存为', 'Ctrl + Shift + S'],
-                ['首选项与设置', 'Ctrl + ,'],
+                ['保存 / 另存为', 'Ctrl + S / Ctrl + Shift + S'],
+                ['快速打开', 'Ctrl + Shift + P'],
+                ['偏好设置', 'Ctrl + ,'],
                 ['查找 / 替换', 'Ctrl + F / Ctrl + H'],
+                ['粘贴为纯文本', 'Ctrl + Shift + V'],
                 ['一级至六级标题', 'Ctrl + 1 … 6'],
                 ['正文段落', 'Ctrl + 0'],
-                ['加粗', 'Ctrl + B'],
-                ['斜体', 'Ctrl + I'],
+                ['提升 / 降低标题级别', 'Ctrl + ] / Ctrl + ['],
+                ['加粗 / 斜体 / 下划线', 'Ctrl + B / I / U'],
                 ['删除线', 'Ctrl + Shift + X / Alt + Shift + 5'],
                 ['行内代码', 'Ctrl + Shift + `'],
-                ['插入链接', 'Ctrl + K'],
-                ['有序列表', 'Ctrl + Shift + 7'],
-                ['无序列表', 'Ctrl + Shift + 8'],
-                ['任务列表', 'Ctrl + Shift + 9'],
-                ['引用', 'Ctrl + Shift + Q'],
-                ['代码块', 'Ctrl + Shift + K'],
+                ['清除样式', 'Ctrl + \\'],
+                ['插入链接 / 图片', 'Ctrl + K / Ctrl + Shift + I'],
+                ['插入表格 / 公式块', 'Ctrl + T / Ctrl + Shift + M'],
+                ['有序 / 无序 / 任务列表', 'Ctrl + Shift + 7 / 8 / 9'],
+                ['引用 / 代码块', 'Ctrl + Shift + Q / K'],
                 ['切换源码模式', 'Ctrl + /'],
                 ['显示/隐藏侧栏', 'Ctrl + Shift + L'],
-                ['上一个 / 下一个匹配', 'Shift + F3 / F3'],
-                ['工作区搜索', 'Ctrl + Shift + F'],
-                ['专注模式', 'F8'],
-                ['打字机模式', 'F9'],
+                ['大纲 / 文件 / 搜索 / 图片', 'Ctrl + Shift + 1 / 2 / 3 / 4'],
+                ['专注模式 / 打字机模式', 'F8 / F9'],
+                ['缩放 / 实际大小', 'Ctrl + + / − / Ctrl + Shift + 0'],
                 ['打印', 'Ctrl + P'],
-                ['放大 / 缩小', 'Ctrl + + / −'],
               ].map(([label, keys]) => <div className="shortcut-row" key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
             </div>
           </section>
@@ -2071,6 +2171,8 @@ export function App() {
         initialTab={settingsTab}
         documentThemeId={documentThemeId}
         onDocumentThemeChange={setDocumentThemeId}
+        preferences={preferences}
+        onPreferencesChange={handlePreferencesChange}
         onClose={() => setSettingsOpen(false)}
         onSettingsSaved={() => showNotice('设置已保存并生效')}
       />
@@ -2199,6 +2301,44 @@ export function App() {
             />
             <div className="link-prompt-actions">
               <button type="button" className="settings-modal-btn" onClick={() => setLinkPromptOpen(false)}>取消</button>
+              <button type="submit" className="settings-modal-btn is-primary">确定</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {imagePromptOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setImagePromptOpen(false)}>
+          <form
+            className="link-prompt-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="插入图片"
+            onMouseDown={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const trimmed = imagePromptUrl.trim()
+              if (trimmed) editorRef.current?.insertImage(trimmed, imagePromptAlt.trim() || '图片')
+              setImagePromptOpen(false)
+            }}
+          >
+            <h3>插入图片</h3>
+            <input
+              autoFocus
+              type="text"
+              value={imagePromptUrl}
+              placeholder="图片链接或相对路径（如 https://... 或 ./assets/pic.png）"
+              onChange={(e) => setImagePromptUrl(e.target.value)}
+            />
+            <input
+              type="text"
+              value={imagePromptAlt}
+              placeholder="图片说明文字（可选）"
+              onChange={(e) => setImagePromptAlt(e.target.value)}
+              style={{ marginTop: '8px' }}
+            />
+            <div className="link-prompt-actions">
+              <button type="button" className="settings-modal-btn" onClick={() => setImagePromptOpen(false)}>取消</button>
               <button type="submit" className="settings-modal-btn is-primary">确定</button>
             </div>
           </form>

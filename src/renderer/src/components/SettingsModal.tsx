@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Eye,
+  FileCode2,
   Info,
   Loader2,
   Palette,
@@ -10,14 +12,16 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Sliders,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react'
 import type { AppSettings, ExecutionRequest, RunnerDefinition, UpdateState } from '@shared/types'
 import { DocumentThemesTab } from '@renderer/components/DocumentThemesTab'
+import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from '@renderer/utils/editor-preferences'
 
-export type SettingsTab = 'runners' | 'theme' | 'about'
+export type SettingsTab = 'appearance' | 'editor' | 'markdown' | 'theme' | 'runners' | 'about'
 
 const UPDATE_STATUS_TEXT: Record<UpdateState['status'], string> = {
   idle: '',
@@ -35,6 +39,8 @@ export type SettingsModalProps = {
   initialTab?: SettingsTab
   documentThemeId: string
   onDocumentThemeChange: (themeId: string) => void
+  preferences?: EditorPreferences
+  onPreferencesChange?: (next: EditorPreferences) => void
   onClose: () => void
   onSettingsSaved?: (settings: AppSettings) => void
 }
@@ -109,13 +115,18 @@ function getDetectedStatus(
 
 export function SettingsModal({
   open,
-  initialTab = 'runners',
+  initialTab = 'appearance',
   documentThemeId,
   onDocumentThemeChange,
+  preferences = DEFAULT_EDITOR_PREFERENCES,
+  onPreferencesChange,
   onClose,
   onSettingsSaved,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
+  const updatePref = <K extends keyof EditorPreferences>(key: K, value: EditorPreferences[K]) => {
+    onPreferencesChange?.({ ...preferences, [key]: value })
+  }
 
   // Runner states
   const [runners, setRunners] = useState<Record<string, RunnerDefinition>>({})
@@ -426,12 +437,32 @@ export function SettingsModal({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'runners'}
-              className={`settings-modal-tab${activeTab === 'runners' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('runners')}
+              aria-selected={activeTab === 'appearance'}
+              className={`settings-modal-tab${activeTab === 'appearance' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('appearance')}
             >
-              <Terminal size={16} strokeWidth={1.8} aria-hidden="true" />
-              <span>代码执行器</span>
+              <Eye size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>外观</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'editor'}
+              className={`settings-modal-tab${activeTab === 'editor' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('editor')}
+            >
+              <Sliders size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>编辑器</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'markdown'}
+              className={`settings-modal-tab${activeTab === 'markdown' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('markdown')}
+            >
+              <FileCode2 size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>Markdown</span>
             </button>
             <button
               type="button"
@@ -446,6 +477,16 @@ export function SettingsModal({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'runners'}
+              className={`settings-modal-tab${activeTab === 'runners' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('runners')}
+            >
+              <Terminal size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>代码执行器</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'about'}
               className={`settings-modal-tab${activeTab === 'about' ? ' is-active' : ''}`}
               onClick={() => setActiveTab('about')}
@@ -456,6 +497,240 @@ export function SettingsModal({
           </div>
 
           <div className="settings-modal-body">
+          {activeTab === 'appearance' && (
+            <div className="settings-pref-tab">
+              <p className="settings-section-desc">自定义阅读排版、字号、画布宽度与界面元素的显示方式。</p>
+              <div className="settings-pref-group">
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>正文字号</strong>
+                    <span>调整编辑器默认字体大小（12px – 24px）</span>
+                  </div>
+                  <div className="settings-pref-range">
+                    <input
+                      type="range"
+                      min={12}
+                      max={24}
+                      step={1}
+                      value={preferences.fontSize}
+                      onChange={(e) => updatePref('fontSize', Number(e.target.value))}
+                    />
+                    <span className="settings-pref-value">{preferences.fontSize}px</span>
+                  </div>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>写作区最大宽度</strong>
+                    <span>标准模式下正文栏的最大显示宽度（640px – 1400px）</span>
+                  </div>
+                  <div className="settings-pref-range">
+                    <input
+                      type="range"
+                      min={640}
+                      max={1400}
+                      step={20}
+                      value={preferences.editorMaxWidth}
+                      onChange={(e) => updatePref('editorMaxWidth', Number(e.target.value))}
+                    />
+                    <span className="settings-pref-value">{preferences.editorMaxWidth}px</span>
+                  </div>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>显示底部状态栏</strong>
+                    <span>展示字数统计、光标位置与快捷模式开关</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.showStatusBar}
+                      onChange={(e) => updatePref('showStatusBar', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>仅单个文档时自动隐藏标签栏</strong>
+                    <span>接近 Typora 极简单窗口视觉，打开多文档时自动显示</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.autoHideSingleTab}
+                      onChange={(e) => updatePref('autoHideSingleTab', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>代码块显示行号</strong>
+                    <span>在所见即所得模式的代码块左侧显示行号</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.showCodeLineNumbers}
+                      onChange={(e) => updatePref('showCodeLineNumbers', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'editor' && (
+            <div className="settings-pref-tab">
+              <p className="settings-section-desc">配置源码模式缩进、配对补全以及辅助编辑工具栏。</p>
+              <div className="settings-pref-group">
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>默认缩进空格数</strong>
+                    <span>控制源码模式和列表缩进的空格宽度</span>
+                  </div>
+                  <div className="settings-pref-segmented">
+                    <button
+                      type="button"
+                      className={preferences.indentSize === 2 ? 'is-active' : ''}
+                      onClick={() => updatePref('indentSize', 2)}
+                    >
+                      2 空格
+                    </button>
+                    <button
+                      type="button"
+                      className={preferences.indentSize === 4 ? 'is-active' : ''}
+                      onClick={() => updatePref('indentSize', 4)}
+                    >
+                      4 空格
+                    </button>
+                  </div>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>自动配对括号与引号</strong>
+                    <span>源码模式下输入括号或引号时自动补全闭合字符</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.autoPair}
+                      onChange={(e) => updatePref('autoPair', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>智能标点转换</strong>
+                    <span>自动优化破折号、省略号与弯引号排版</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.smartPunctuation}
+                      onChange={(e) => updatePref('smartPunctuation', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>选中文本浮动格式菜单</strong>
+                    <span>划选文字时显示快捷加粗、斜体、下划线、高亮与链接栏</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.showBubbleMenu}
+                      onChange={(e) => updatePref('showBubbleMenu', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>斜杠命令菜单（/）</strong>
+                    <span>行首输入 / 快速插入标题、表格、公式、流程图与目录</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.showSlashMenu}
+                      onChange={(e) => updatePref('showSlashMenu', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'markdown' && (
+            <div className="settings-pref-tab">
+              <p className="settings-section-desc">启用或关闭 Typora 兼容的 Markdown 扩展语法特性。</p>
+              <div className="settings-pref-group">
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>行内数学公式（$...$）与块级公式（$$...$$）</strong>
+                    <span>使用 KaTeX 实时渲染数学公式，点击即可弹出源码编辑器</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.enableInlineMath}
+                      onChange={(e) => updatePref('enableInlineMath', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>上下标语法（^上标^ / ~下标~）</strong>
+                    <span>支持化学式（H~2~O）与幂次（X^2^）的 Typora 语法</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.enableSubSup}
+                      onChange={(e) => updatePref('enableSubSup', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>高亮标记（==高亮==）</strong>
+                    <span>支持使用双等号对关键内容进行荧光高亮</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.enableHighlight}
+                      onChange={(e) => updatePref('enableHighlight', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+                <div className="settings-pref-row">
+                  <div className="settings-pref-info">
+                    <strong>GitHub 提示块（[!NOTE] / [!TIP] / [!WARNING]）</strong>
+                    <span>自动将特定语法的引用块渲染为带图标和语义色条的提示卡片</span>
+                  </div>
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={preferences.enableAlerts}
+                      onChange={(e) => updatePref('enableAlerts', e.target.checked)}
+                    />
+                    <span className="settings-switch-slider" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'runners' && (
             <div className="settings-runners-tab">
               <div className="settings-runners-toolbar">
@@ -760,12 +1035,12 @@ export function SettingsModal({
 
         <div className="settings-modal-footer">
           <div className="settings-modal-status">
-            {activeTab === 'theme'
-              ? <span className="settings-save-status">主题选择会立即应用并自动保存。</span>
+            {activeTab === 'theme' || activeTab === 'appearance' || activeTab === 'editor' || activeTab === 'markdown'
+              ? <span className="settings-save-status">修改会立即应用并自动保存。</span>
               : activeTab === 'runners' && saveStatus && <span className="settings-save-status">{saveStatus}</span>}
           </div>
           <div className="settings-modal-footer-actions">
-            {activeTab === 'theme' || activeTab === 'about' ? (
+            {activeTab !== 'runners' ? (
               <button type="button" className="settings-modal-btn is-primary" onClick={onClose}>
                 完成
               </button>

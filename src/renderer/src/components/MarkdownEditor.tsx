@@ -5,7 +5,6 @@ import type { Editor } from '@tiptap/core'
 import { Markdown } from '@tiptap/markdown'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
-import Image from '@tiptap/extension-image'
 import Placeholder from '@tiptap/extension-placeholder'
 import { Table } from '@tiptap/extension-table'
 import TableCell from '@tiptap/extension-table-cell'
@@ -34,16 +33,20 @@ import {
   CheckSquare,
   Code,
   Copy,
+  Eraser,
   ExternalLink,
+  FileCode,
   Heading1,
   Heading2,
   Heading3,
   Highlighter,
   Image as ImageIcon,
+  Info,
   Italic,
   Link,
   List,
   ListOrdered,
+  ListTree,
   Maximize2,
   Minus,
   Quote,
@@ -53,11 +56,24 @@ import {
   Strikethrough,
   Table as TableIcon,
   Trash2,
+  Underline as UnderlineIcon,
   Undo2,
   Unlink,
   Workflow,
 } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
+import { SourceCodeEditor, type SourceEditorHandle } from './SourceCodeEditor'
+import {
+  FootnoteRef,
+  GitHubAlerts,
+  TableOfContents,
+  TyporaImage,
+  TyporaSubscript,
+  TyporaSuperscript,
+  TyporaUnderline,
+  YamlFrontMatter,
+} from '@renderer/extensions/typora-extensions'
+import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from '@renderer/utils/editor-preferences'
 import type { AiSelection, MarkdownMode } from '@shared/types'
 import { markdownForEditor, markdownFromEditor, moveOutlineSection, type OutlineMovePosition } from '@renderer/utils/markdown'
 import { findTextMatches, getSearchPatternError, replaceTextMatch, type TextSearchMatch, type TextSearchOptions } from '@shared/text-search'
@@ -158,6 +174,10 @@ function prepareSvgForPreview(svg: SVGElement): { markup: string; width: number;
   return { markup: clone.outerHTML, width, height }
 }
 
+const PLAY_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>'
+const COPY_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
+const CHECK_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+
 export type EditorCommands = {
   focus: () => void
   loadMarkdown: (markdown: string) => void
@@ -167,13 +187,19 @@ export type EditorCommands = {
   getPngForExport: () => Promise<string>
   toggleBold: () => void
   toggleItalic: () => void
+  toggleUnderline: () => void
   toggleStrike: () => void
   toggleHighlight: () => void
+  toggleSubscript: () => void
+  toggleSuperscript: () => void
   toggleInlineCode: () => void
+  clearFormatting: () => void
   undo: () => void
   redo: () => void
   setHeading: (level: 1 | 2 | 3 | 4 | 5 | 6) => void
   setParagraph: () => void
+  increaseHeadingLevel: () => void
+  decreaseHeadingLevel: () => void
   setLink: (url: string) => void
   insertTable: () => void
   toggleBulletList: () => void
@@ -181,8 +207,14 @@ export type EditorCommands = {
   toggleTaskList: () => void
   toggleBlockquote: () => void
   toggleCodeBlock: () => void
+  insertMathBlock: () => void
+  insertToc: () => void
+  insertYamlFrontMatter: () => void
   insertHorizontalRule: () => void
   insertImage: (source: string, alt: string) => void
+  copyAsMarkdown: () => Promise<boolean>
+  copyAsHtml: () => Promise<boolean>
+  pasteAsPlainText: () => Promise<void>
   getSelection: () => AiSelection | null
   replaceSelection: (markdown: string) => void
   replaceDocument: (markdown: string) => void
@@ -208,33 +240,15 @@ type MarkdownEditorProps = {
   scrollPositionKey?: string | null
   enableTypewriter: boolean
   focusMode?: boolean
+  preferences?: EditorPreferences
   onMarkdownChange: (markdown: string) => void
   onSourceChange: (markdown: string) => void
   onCursorChange: (cursor: { line: number; column: number }) => void
+  onSelectionChange?: (selectedText: string) => void
   onDropImage: (sourcePath: string) => void
   onOpenPreview: (preview: EditorPreview) => void
   onNavigateLink?: (href: string) => void
   onRunCode?: (language: string, code: string, workingDirectory?: string) => void
-}
-
-function scrollSourceLineIntoView(source: HTMLTextAreaElement, line: number) {
-  const lineHeight = Number.parseFloat(window.getComputedStyle(source).lineHeight) || 25.2
-  const scroller = source.closest('.editor-scroll') as HTMLElement | null
-  if (scroller) {
-    const targetTop = Math.max(0, source.offsetTop + (line - 1) * lineHeight - scroller.clientHeight / 3)
-    scroller.scrollTop = targetTop
-  } else {
-    source.scrollTop = Math.max(0, (line - 1) * lineHeight - source.clientHeight / 3)
-  }
-}
-
-function selectSourceLine(source: HTMLTextAreaElement, line: number) {
-  const lines = source.value.split('\n')
-  const safeLine = Math.max(1, Math.min(line, lines.length))
-  const start = lines.slice(0, safeLine - 1).reduce((total, item) => total + item.length + 1, 0)
-  source.focus()
-  source.setSelectionRange(start, start + (lines[safeLine - 1]?.length ?? 0))
-  scrollSourceLineIntoView(source, safeLine)
 }
 
 type EditorSearchMatch = TextSearchMatch & { from: number; to: number }
@@ -456,7 +470,7 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
   dom.setAttribute('data-diagram', 'mermaid')
   toolbar.className = 'mermaid-toolbar'
   label.className = 'mermaid-label'
-  label.textContent = '流程图'
+  label.textContent = 'Mermaid'
   actionGroup.className = 'mermaid-actions'
 
   viewButton.type = 'button'
@@ -556,7 +570,6 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
       return true
     },
     destroy: () => {
-      // 文档切换/节点销毁时作废进行中的 mermaid 渲染，避免在已分离 DOM 上继续写入
       themeObserver?.disconnect()
       renderVersion += 1
     },
@@ -568,32 +581,91 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
 }
 
 const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(function MarkdownEditor(
-  { markdown, mode, workspaceRoot, scrollPositionKey, enableTypewriter = false, focusMode = false, onMarkdownChange, onSourceChange, onCursorChange, onDropImage, onOpenPreview, onNavigateLink, onRunCode },
+  {
+    markdown,
+    mode,
+    workspaceRoot,
+    scrollPositionKey,
+    enableTypewriter = false,
+    focusMode = false,
+    preferences = DEFAULT_EDITOR_PREFERENCES,
+    onMarkdownChange,
+    onSourceChange,
+    onCursorChange,
+    onSelectionChange,
+    onDropImage,
+    onOpenPreview,
+    onNavigateLink,
+    onRunCode,
+  },
   ref,
 ) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
-  const sourceRef = useRef<HTMLTextAreaElement>(null)
-  const sourceGutterRef = useRef<HTMLDivElement>(null)
+  const [mathEditor, setMathEditor] = useState<{
+    kind: 'inline' | 'block'
+    pos: number
+    latex: string
+    x: number
+    y: number
+  } | null>(null)
+  const [selectedImageBar, setSelectedImageBar] = useState<{
+    pos: number
+    src: string
+    alt: string
+    width: string | null
+    x: number
+    y: number
+  } | null>(null)
+
+  const sourceEditorRef = useRef<SourceEditorHandle>(null)
   const tiptapEditorRef = useRef<Editor | null>(null)
   const cancelScrollRestoreRef = useRef<(() => void) | null>(null)
   const cursorFrameRef = useRef<number | null>(null)
   const lastEditorMarkdownRef = useRef(markdown)
   const onMarkdownChangeRef = useRef(onMarkdownChange)
   const onSourceChangeRef = useRef(onSourceChange)
+  const onSelectionChangeRef = useRef(onSelectionChange)
   const onDropImageRef = useRef(onDropImage)
   const onOpenPreviewRef = useRef(onOpenPreview)
   const onNavigateLinkRef = useRef(onNavigateLink)
   const onRunCodeRef = useRef(onRunCode)
   const workspaceRootRef = useRef(workspaceRoot)
+  const preferencesRef = useRef(preferences)
+
   onMarkdownChangeRef.current = onMarkdownChange
   onSourceChangeRef.current = onSourceChange
+  onSelectionChangeRef.current = onSelectionChange
   onDropImageRef.current = onDropImage
   onOpenPreviewRef.current = onOpenPreview
   onNavigateLinkRef.current = onNavigateLink
   onRunCodeRef.current = onRunCode
   workspaceRootRef.current = workspaceRoot
+  preferencesRef.current = preferences
   const scrollPositionKeyRef = useRef(scrollPositionKey)
   scrollPositionKeyRef.current = scrollPositionKey
+
+  const openMathEditorAt = useCallback((kind: 'inline' | 'block', node: ProseMirrorNode, pos: number) => {
+    const activeEditor = tiptapEditorRef.current
+    if (!activeEditor) return
+    try {
+      const coords = activeEditor.view.coordsAtPos(pos)
+      setMathEditor({
+        kind,
+        pos,
+        latex: String(node.attrs.latex ?? ''),
+        x: Math.min(window.innerWidth - 360, Math.max(20, coords.left)),
+        y: Math.min(window.innerHeight - 190, Math.max(54, coords.bottom + 8)),
+      })
+    } catch {
+      setMathEditor({
+        kind,
+        pos,
+        latex: String(node.attrs.latex ?? ''),
+        x: Math.max(20, window.innerWidth / 2 - 170),
+        y: 120,
+      })
+    }
+  }, [])
 
   const lowlight = useMemo(() => createLowlight(common), [])
   const extensions = useMemo(() => [
@@ -630,9 +702,44 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           code.className = node.attrs.language ? `language-${node.attrs.language}` : ''
           code.setAttribute('spellcheck', 'false')
 
+          // Top-right hover-only actions (Typora clean style + Mojian code runner)
           const toolbar = document.createElement('div')
           toolbar.className = 'code-block-toolbar'
           toolbar.setAttribute('contenteditable', 'false')
+
+          const runButton = document.createElement('button')
+          runButton.type = 'button'
+          runButton.className = 'code-action-button code-run-btn'
+          runButton.setAttribute('contenteditable', 'false')
+          runButton.setAttribute('title', '运行代码 (Ctrl+Enter)')
+          runButton.innerHTML = `${PLAY_ICON_SVG}<span>运行</span>`
+
+          const copyButton = document.createElement('button')
+          copyButton.type = 'button'
+          copyButton.className = 'code-action-button code-copy-button'
+          copyButton.setAttribute('aria-label', '复制代码')
+          copyButton.setAttribute('title', '复制代码')
+          copyButton.setAttribute('contenteditable', 'false')
+          copyButton.innerHTML = `${COPY_ICON_SVG}<span>复制</span>`
+          copyButton.addEventListener('mousedown', (event) => event.preventDefault())
+          copyButton.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            void copyText(code.textContent ?? '').then(() => {
+              copyButton.innerHTML = `${CHECK_ICON_SVG}<span>已复制</span>`
+              window.setTimeout(() => { copyButton.innerHTML = `${COPY_ICON_SVG}<span>复制</span>` }, 1200)
+            }).catch(() => {
+              copyButton.textContent = '复制失败'
+              window.setTimeout(() => { copyButton.innerHTML = `${COPY_ICON_SVG}<span>复制</span>` }, 1200)
+            })
+          })
+
+          toolbar.append(runButton, copyButton)
+
+          // Bottom-right subtle language selector (authentic Typora code fence UX)
+          const langFooter = document.createElement('div')
+          langFooter.className = 'code-lang-footer'
+          langFooter.setAttribute('contenteditable', 'false')
 
           const langSelect = document.createElement('select')
           langSelect.className = 'code-lang-badge code-lang-select'
@@ -690,33 +797,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             tiptapEditor.view.dispatch(tr)
           })
 
-          const runButton = document.createElement('button')
-          runButton.type = 'button'
-          runButton.className = 'code-action-button code-run-btn'
-          runButton.setAttribute('contenteditable', 'false')
-          runButton.textContent = '▶ 运行'
-
-          const copyButton = document.createElement('button')
-          copyButton.type = 'button'
-          copyButton.className = 'code-action-button code-copy-button'
-          copyButton.setAttribute('aria-label', '复制代码')
-          copyButton.setAttribute('contenteditable', 'false')
-          copyButton.textContent = '📋 复制'
-          copyButton.addEventListener('mousedown', (event) => event.preventDefault())
-          copyButton.addEventListener('click', (event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            void copyText(code.textContent ?? '').then(() => {
-              copyButton.textContent = '已复制'
-              window.setTimeout(() => { copyButton.textContent = '📋 复制' }, 1200)
-            }).catch(() => {
-              copyButton.textContent = '复制失败'
-              window.setTimeout(() => { copyButton.textContent = '📋 复制' }, 1200)
-            })
-          })
-
-          toolbar.append(langSelect, runButton, copyButton)
-          pre.append(gutter, code, toolbar)
+          langFooter.append(langSelect)
+          pre.append(gutter, code, toolbar, langFooter)
           dom.append(pre)
 
           const triggerRun = () => {
@@ -739,15 +821,15 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             }
           })
 
-          const updateLineNumbers = (currentNode: typeof node) => {
-            const lines = currentNode.textContent.split(/\r?\n/)
+          const updateLineNumbers = (targetNode: typeof node) => {
+            const lines = targetNode.textContent.split(/\r?\n/)
             const lineCount = Math.max(1, lines.at(-1) === '' ? lines.length - 1 : lines.length)
             gutter.replaceChildren(...Array.from({ length: lineCount }, (_, index) => {
               const lineNumber = document.createElement('span')
               lineNumber.textContent = String(index + 1)
               return lineNumber
             }))
-            code.className = currentNode.attrs.language ? `language-${currentNode.attrs.language}` : ''
+            code.className = targetNode.attrs.language ? `language-${targetNode.attrs.language}` : ''
           }
 
           updateLineNumbers(node)
@@ -770,15 +852,15 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
               return !code.contains(mutation.target)
             },
             destroy: () => {
-              // 运行已迁移至代码运行对话框；无内嵌进程需要在此取消
+              // no-op
             },
           }
         }
       },
     }),
     Markdown,
-    Image.configure({ allowBase64: true }),
-    Placeholder.configure({ placeholder: '开始写作，输入 # 创建标题，或输入 / 插入模块…' }),
+    TyporaImage.configure({ allowBase64: true }),
+    Placeholder.configure({ placeholder: '开始写作…' }),
     Table.configure({ resizable: true }),
     TableRow,
     TableHeader,
@@ -787,12 +869,25 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     TaskItem.configure({ nested: true }),
     Typography,
     Highlight,
+    TyporaUnderline,
+    TyporaSubscript,
+    TyporaSuperscript,
+    YamlFrontMatter,
+    TableOfContents,
+    FootnoteRef,
+    GitHubAlerts.configure({ enabled: true }),
     Mathematics.configure({
-      katex: {
+      katexOptions: {
         throwOnError: false,
       },
+      inlineOptions: {
+        onClick: (node, pos) => openMathEditorAt('inline', node, pos),
+      },
+      blockOptions: {
+        onClick: (node, pos) => openMathEditorAt('block', node, pos),
+      },
     }),
-  ], [lowlight])
+  ], [lowlight, openMathEditorAt])
 
   const editor = useEditor({
     extensions,
@@ -805,7 +900,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         spellcheck: 'true',
       },
       handleDOMEvents: {
-        click: (_view, event) => {
+        click: (view, event) => {
           const target = event.target
           if (!(target instanceof Element)) return false
 
@@ -822,10 +917,30 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
           const image = target.closest('img')
           if (image instanceof HTMLImageElement) {
-            event.preventDefault()
-            onOpenPreviewRef.current({ kind: 'image', src: image.currentSrc || image.src, alt: image.alt || '图片' })
-            return true
+            // Single click selects image & shows Typora quick resize bar; double-click or Ctrl+click opens lightbox
+            if (event.detail >= 2 || event.ctrlKey || event.metaKey) {
+              event.preventDefault()
+              setSelectedImageBar(null)
+              onOpenPreviewRef.current({ kind: 'image', src: image.currentSrc || image.src, alt: image.alt || '图片' })
+              return true
+            }
+            try {
+              const pos = view.posAtDOM(image, 0)
+              const rect = image.getBoundingClientRect()
+              setSelectedImageBar({
+                pos,
+                src: image.currentSrc || image.src,
+                alt: image.alt || '图片',
+                width: image.getAttribute('data-width') || image.style.width || null,
+                x: Math.min(window.innerWidth - 280, Math.max(16, rect.left + rect.width / 2)),
+                y: Math.max(48, rect.top - 8),
+              })
+            } catch {
+              onOpenPreviewRef.current({ kind: 'image', src: image.currentSrc || image.src, alt: image.alt || '图片' })
+            }
+            return false
           }
+          setSelectedImageBar(null)
 
           const diagram = target.closest('[data-diagram="mermaid"]')
           const svg = diagram?.querySelector('svg')
@@ -852,7 +967,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
           const items: ContextMenuItem[] = []
 
-          // 1. 文本选中状态：格式化与剪贴板
           if (selectedText.trim()) {
             items.push(
               {
@@ -888,65 +1002,46 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                 onClick: () => editor?.chain().focus().toggleItalic().run(),
               },
               {
+                id: 'underline',
+                label: '下划线',
+                icon: <UnderlineIcon size={14} />,
+                shortcut: 'Ctrl+U',
+                onClick: () => editor?.chain().focus().toggleUnderline().run(),
+              },
+              {
+                id: 'highlight',
+                label: '高亮',
+                icon: <Highlighter size={14} />,
+                onClick: () => editor?.chain().focus().toggleHighlight().run(),
+              },
+              {
                 id: 'code',
                 label: '行内代码',
                 icon: <Code size={14} />,
-                shortcut: 'Ctrl+E',
+                shortcut: 'Ctrl+Shift+`',
                 onClick: () => editor?.chain().focus().toggleCode().run(),
               },
               {
-                id: 'h1',
-                label: '设为一级标题',
-                icon: <Heading1 size={14} />,
-                shortcut: 'Ctrl+Alt+1',
-                onClick: () => editor?.chain().focus().toggleHeading({ level: 1 }).run(),
-              },
-              {
-                id: 'h2',
-                label: '设为二级标题',
-                icon: <Heading2 size={14} />,
-                shortcut: 'Ctrl+Alt+2',
-                onClick: () => editor?.chain().focus().toggleHeading({ level: 2 }).run(),
+                id: 'clear-format',
+                label: '清除样式',
+                icon: <Eraser size={14} />,
+                shortcut: 'Ctrl+\\',
+                onClick: () => editor?.chain().focus().unsetAllMarks().run(),
               },
             )
           } else if (cell instanceof HTMLElement) {
-            // 2. 表格单元格上下文
             const position = Math.min(view.posAtDOM(cell, 0) + 1, view.state.doc.content.size)
             view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(position))))
 
             items.push(
               { type: 'header', label: '表格操作', icon: <TableIcon size={14} /> },
-              {
-                id: 'table-add-row-before',
-                label: '上方插入行',
-                onClick: () => editor?.chain().focus().addRowBefore().run(),
-              },
-              {
-                id: 'table-add-row-after',
-                label: '下方插入行',
-                onClick: () => editor?.chain().focus().addRowAfter().run(),
-              },
-              {
-                id: 'table-del-row',
-                label: '删除当前行',
-                onClick: () => editor?.chain().focus().deleteRow().run(),
-              },
+              { id: 'table-add-row-before', label: '上方插入行', onClick: () => editor?.chain().focus().addRowBefore().run() },
+              { id: 'table-add-row-after', label: '下方插入行', onClick: () => editor?.chain().focus().addRowAfter().run() },
+              { id: 'table-del-row', label: '删除当前行', onClick: () => editor?.chain().focus().deleteRow().run() },
               { type: 'separator' },
-              {
-                id: 'table-add-col-before',
-                label: '左侧插入列',
-                onClick: () => editor?.chain().focus().addColumnBefore().run(),
-              },
-              {
-                id: 'table-add-col-after',
-                label: '右侧插入列',
-                onClick: () => editor?.chain().focus().addColumnAfter().run(),
-              },
-              {
-                id: 'table-del-col',
-                label: '删除当前列',
-                onClick: () => editor?.chain().focus().deleteColumn().run(),
-              },
+              { id: 'table-add-col-before', label: '左侧插入列', onClick: () => editor?.chain().focus().addColumnBefore().run() },
+              { id: 'table-add-col-after', label: '右侧插入列', onClick: () => editor?.chain().focus().addColumnAfter().run() },
+              { id: 'table-del-col', label: '删除当前列', onClick: () => editor?.chain().focus().deleteColumn().run() },
               { type: 'separator' },
               {
                 id: 'table-merge',
@@ -956,65 +1051,27 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                   else editor?.chain().focus().splitCell().run()
                 },
               },
-              {
-                id: 'table-header',
-                label: '切换标题行',
-                onClick: () => editor?.chain().focus().toggleHeaderRow().run(),
-              },
+              { id: 'table-header', label: '切换标题行', onClick: () => editor?.chain().focus().toggleHeaderRow().run() },
               { type: 'separator' },
-              {
-                id: 'table-delete',
-                label: '删除表格',
-                icon: <Trash2 size={14} />,
-                danger: true,
-                onClick: () => editor?.chain().focus().deleteTable().run(),
-              },
+              { id: 'table-delete', label: '删除表格', icon: <Trash2 size={14} />, danger: true, onClick: () => editor?.chain().focus().deleteTable().run() },
             )
           } else if (link instanceof HTMLAnchorElement) {
-            // 3. 超链接上下文
             const href = link.getAttribute('href') || ''
             items.push(
               { type: 'header', label: '超链接', icon: <Link size={14} /> },
-              {
-                id: 'open-link',
-                label: '打开链接',
-                icon: <ExternalLink size={14} />,
-                onClick: () => onNavigateLinkRef.current?.(href),
-              },
-              {
-                id: 'copy-link',
-                label: '复制链接地址',
-                icon: <Copy size={14} />,
-                onClick: () => void copyText(href),
-              },
-              {
-                id: 'remove-link',
-                label: '取消超链接',
-                icon: <Unlink size={14} />,
-                onClick: () => editor?.chain().focus().unsetLink().run(),
-              },
+              { id: 'open-link', label: '打开链接', icon: <ExternalLink size={14} />, onClick: () => onNavigateLinkRef.current?.(href) },
+              { id: 'copy-link', label: '复制链接地址', icon: <Copy size={14} />, onClick: () => void copyText(href) },
+              { id: 'remove-link', label: '取消超链接', icon: <Unlink size={14} />, onClick: () => editor?.chain().focus().unsetLink().run() },
             )
           } else if (img instanceof HTMLImageElement) {
-            // 4. 图片上下文
             const src = img.currentSrc || img.src
             const alt = img.alt || '图片'
             items.push(
               { type: 'header', label: '图片', icon: <ImageIcon size={14} /> },
-              {
-                id: 'preview-image',
-                label: '查看大图',
-                icon: <Maximize2 size={14} />,
-                onClick: () => onOpenPreviewRef.current({ kind: 'image', src, alt }),
-              },
-              {
-                id: 'copy-image-md',
-                label: '复制图片 Markdown 引用',
-                icon: <Copy size={14} />,
-                onClick: () => void copyText(`![${alt}](${img.getAttribute('src') || src})`),
-              },
+              { id: 'preview-image', label: '查看大图', icon: <Maximize2 size={14} />, onClick: () => onOpenPreviewRef.current({ kind: 'image', src, alt }) },
+              { id: 'copy-image-md', label: '复制图片 Markdown 引用', icon: <Copy size={14} />, onClick: () => void copyText(`![${alt}](${img.getAttribute('src') || src})`) },
             )
           } else if (diagram instanceof HTMLElement) {
-            // 5. 流程图上下文
             const svg = diagram.querySelector('svg')
             items.push(
               { type: 'header', label: '流程图', icon: <Workflow size={14} /> },
@@ -1029,7 +1086,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
               }] : []),
             )
           } else {
-            // 6. 普通光标处（插入与常用工具）
             items.push(
               {
                 id: 'paste',
@@ -1053,62 +1109,38 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
                   }
                 },
               },
-              { type: 'separator' },
-              { type: 'header', label: '快速插入' },
               {
-                id: 'insert-table',
-                label: '插入表格 (3×3)',
-                icon: <TableIcon size={14} />,
-                onClick: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
-              },
-              {
-                id: 'insert-code',
-                label: '插入代码块',
-                icon: <Code size={14} />,
-                onClick: () => editor?.chain().focus().toggleCodeBlock().run(),
-              },
-              {
-                id: 'insert-mermaid',
-                label: '插入流程图 (Mermaid)',
-                icon: <Workflow size={14} />,
-                onClick: () => editor?.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B(处理步骤)\n  B --> C{是否完成}\n  C -->|是| D[结束]\n  C -->|否| B').run(),
-              },
-              {
-                id: 'insert-math',
-                label: '插入数学公式 (KaTeX)',
-                onClick: () => editor?.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run(),
-              },
-              {
-                id: 'insert-hr',
-                label: '插入分割线',
-                onClick: () => editor?.chain().focus().setHorizontalRule().run(),
-              },
-              {
-                id: 'insert-quote',
-                label: '插入引用块',
-                onClick: () => editor?.chain().focus().toggleBlockquote().run(),
+                id: 'paste-plain',
+                label: '粘贴为纯文本',
+                shortcut: 'Ctrl+Shift+V',
+                onClick: async () => {
+                  try {
+                    const text = await navigator.clipboard.readText()
+                    if (text) {
+                      editor?.chain().focus().command(({ tr, dispatch }) => {
+                        if (dispatch) tr.insertText(text)
+                        return true
+                      }).run()
+                    }
+                  } catch {
+                    // ignore
+                  }
+                },
               },
               { type: 'separator' },
-              {
-                id: 'undo',
-                label: '撤销',
-                icon: <Undo2 size={14} />,
-                shortcut: 'Ctrl+Z',
-                onClick: () => editor?.chain().focus().undo().run(),
-              },
-              {
-                id: 'redo',
-                label: '重做',
-                icon: <Redo2 size={14} />,
-                shortcut: 'Ctrl+Y',
-                onClick: () => editor?.chain().focus().redo().run(),
-              },
-              {
-                id: 'select-all',
-                label: '全选',
-                shortcut: 'Ctrl+A',
-                onClick: () => editor?.chain().focus().selectAll().run(),
-              },
+              { type: 'header', label: '插入' },
+              { id: 'insert-table', label: '表格 (3×3)', icon: <TableIcon size={14} />, shortcut: 'Ctrl+T', onClick: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+              { id: 'insert-code', label: '代码块', icon: <Code size={14} />, shortcut: 'Ctrl+Shift+K', onClick: () => editor?.chain().focus().toggleCodeBlock().run() },
+              { id: 'insert-math', label: '公式块 (KaTeX)', icon: <Sigma size={14} />, shortcut: 'Ctrl+Shift+M', onClick: () => editor?.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run() },
+              { id: 'insert-mermaid', label: '流程图 (Mermaid)', icon: <Workflow size={14} />, onClick: () => editor?.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B(处理步骤)\n  B --> C{是否完成}\n  C -->|是| D[结束]\n  C -->|否| B').run() },
+              { id: 'insert-toc', label: '内容目录 [TOC]', icon: <ListTree size={14} />, onClick: () => editor?.chain().focus().insertToc().run() },
+              { id: 'insert-yaml', label: 'YAML Front Matter', icon: <FileCode size={14} />, onClick: () => editor?.chain().focus().insertYamlFrontMatter().run() },
+              { id: 'insert-quote', label: '引用块', icon: <Quote size={14} />, onClick: () => editor?.chain().focus().toggleBlockquote().run() },
+              { id: 'insert-hr', label: '水平分割线', icon: <Minus size={14} />, onClick: () => editor?.chain().focus().setHorizontalRule().run() },
+              { type: 'separator' },
+              { id: 'undo', label: '撤销', icon: <Undo2 size={14} />, shortcut: 'Ctrl+Z', onClick: () => editor?.chain().focus().undo().run() },
+              { id: 'redo', label: '重做', icon: <Redo2 size={14} />, shortcut: 'Ctrl+Y', onClick: () => editor?.chain().focus().redo().run() },
+              { id: 'select-all', label: '全选', shortcut: 'Ctrl+A', onClick: () => editor?.chain().focus().selectAll().run() },
             )
           }
 
@@ -1141,9 +1173,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             return true
           }
 
-          // Inside code blocks, keep raw plain-text paste
           const { $from } = view.state.selection
-          if ($from.parent.type.name === 'codeBlock') return false
+          if ($from.parent.type.name === 'codeBlock' || $from.parent.type.name === 'yamlFrontMatter') return false
 
           const md = getMarkdownFromClipboard(event.clipboardData)
           if (md && tiptapEditorRef.current) {
@@ -1164,10 +1195,12 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       if (cursorFrameRef.current !== null) return
       cursorFrameRef.current = window.requestAnimationFrame(() => {
         cursorFrameRef.current = null
-        const position = updatedEditor.state.selection.from
-        const textBefore = updatedEditor.state.doc.textBetween(0, position, '\n', '\n')
+        const { from, to } = updatedEditor.state.selection
+        const textBefore = updatedEditor.state.doc.textBetween(0, from, '\n', '\n')
         const lines = textBefore.split('\n')
         onCursorChange({ line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 })
+        const selected = from === to ? '' : updatedEditor.state.doc.textBetween(from, to, '\n', '\n')
+        onSelectionChangeRef.current?.(selected)
       })
     },
   })
@@ -1177,7 +1210,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const getScrollTarget = useCallback((): HTMLElement | null => {
     if (!scrollPositionKeyRef.current) return null
     if (mode === 'source') {
-      return (sourceRef.current?.closest('.editor-scroll') as HTMLElement | null) ?? sourceRef.current
+      return document.querySelector('.editor-scroll') as HTMLElement | null
     }
     const dom = editor?.view.dom
     return dom ? (dom.closest('.editor-scroll') as HTMLElement | null) : null
@@ -1186,17 +1219,17 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const getCurrentSearchMatches = useCallback((query: string, options: TextSearchOptions): EditorSearchMatch[] => {
     if (!query) return []
     if (mode === 'source') {
-      return findTextMatches(sourceRef.current?.value ?? markdown, query, options)
-        .map((match) => ({ ...match, from: match.start, to: match.end }))
+      const text = sourceEditorRef.current?.getValue() ?? markdown
+      return findTextMatches(text, query, options).map((match) => ({ ...match, from: match.start, to: match.end }))
     }
     return editor ? findEditorSearchMatches(editor, query, options) : []
   }, [editor, markdown, mode])
 
   const selectSearchMatch = useCallback((matches: EditorSearchMatch[], backwards: boolean) => {
     if (!matches.length) return null
-    const source = mode === 'source' ? sourceRef.current : null
-    const selectionFrom = source?.selectionStart ?? editor?.state.selection.from ?? 0
-    const selectionTo = source?.selectionEnd ?? editor?.state.selection.to ?? selectionFrom
+    const sourceRange = mode === 'source' ? sourceEditorRef.current?.getSelectionRange() : null
+    const selectionFrom = sourceRange?.from ?? editor?.state.selection.from ?? 0
+    const selectionTo = sourceRange?.to ?? editor?.state.selection.to ?? selectionFrom
     const selectedIndex = matches.findIndex((match) => match.from === selectionFrom && match.to === selectionTo)
     let index = -1
 
@@ -1216,11 +1249,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
 
     const match = matches[index]
-    if (source) {
-      source.focus()
-      source.setSelectionRange(match.from, match.to)
-      const matchLine = source.value.slice(0, match.from).split('\n').length
-      scrollSourceLineIntoView(source, matchLine)
+    if (mode === 'source') {
+      sourceEditorRef.current?.selectRange(match.from, match.to)
     } else {
       editor?.chain().setTextSelection({ from: match.from, to: match.to }).scrollIntoView().focus().run()
     }
@@ -1228,29 +1258,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   }, [editor, mode])
 
   useEffect(() => {
-    if (!enableTypewriter) return
-
-    if (mode === 'source') {
-      const source = sourceRef.current
-      if (!source) return
-      const centerLine = () => {
-        const lineNumber = source.value.slice(0, source.selectionStart).split('\n').length
-        const lineHeight = Number.parseFloat(getComputedStyle(source).lineHeight) || 24
-        const desiredTop = (lineNumber - 1) * lineHeight - (source.clientHeight - lineHeight) / 2
-        source.scrollTop = Math.max(0, desiredTop)
-      }
-      source.addEventListener('click', centerLine)
-      source.addEventListener('keyup', centerLine)
-      source.addEventListener('input', centerLine)
-      centerLine()
-      return () => {
-        source.removeEventListener('click', centerLine)
-        source.removeEventListener('keyup', centerLine)
-        source.removeEventListener('input', centerLine)
-      }
-    }
-
-    if (!editor) return
+    if (!enableTypewriter || mode !== 'wysiwyg' || !editor) return
     const centerSelection = () => {
       try {
         const position = editor.state.selection.head
@@ -1261,7 +1269,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         const targetTop = container.scrollTop + coordinates.top - bounds.top - container.clientHeight / 2
         container.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' })
       } catch {
-        // Ignore selection positions that are not currently measurable.
+        // Ignore unmeasurable positions
       }
     }
     editor.on('selectionUpdate', centerSelection)
@@ -1315,11 +1323,14 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     { id: 'ordered', label: '有序列表', hint: '1.', keywords: 'list ordered ol 编号', icon: ListOrdered, run: (ed) => ed.chain().focus().toggleOrderedList().run() },
     { id: 'task', label: '任务列表', hint: '[ ]', keywords: 'todo task check 待办', icon: CheckSquare, run: (ed) => ed.chain().focus().toggleTaskList().run() },
     { id: 'quote', label: '引用块', hint: '>', keywords: 'quote blockquote 引用', icon: Quote, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
+    { id: 'callout', label: '提示块 (Note)', hint: '[!NOTE]', keywords: 'alert callout note tip warning 提示', icon: Info, run: (ed) => ed.chain().focus().insertContent('> [!NOTE]\n> 在此输入提示内容', { contentType: 'markdown' }).run() },
     { id: 'code', label: '代码块', hint: '```', keywords: 'code block 代码', icon: Code, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
     { id: 'mermaid', label: 'Mermaid 流程图', hint: 'graph', keywords: 'mermaid diagram chart 流程图', icon: Workflow, run: (ed) => ed.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B[结束]').run() },
     { id: 'math', label: '数学公式块', hint: '$$', keywords: 'math katex latex 公式', icon: Sigma, run: (ed) => ed.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run() },
     { id: 'table', label: '插入表格', hint: '3×3', keywords: 'table grid 表格', icon: TableIcon, run: (ed) => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
-    { id: 'hr', label: '分割线', hint: '---', keywords: 'hr divider line 分割线', icon: Minus, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
+    { id: 'toc', label: '内容目录', hint: '[TOC]', keywords: 'toc outline 目录', icon: ListTree, run: (ed) => ed.chain().focus().insertToc().run() },
+    { id: 'yaml', label: 'YAML Front Matter', hint: '---', keywords: 'yaml frontmatter meta 元信息', icon: FileCode, run: (ed) => ed.chain().focus().insertYamlFrontMatter().run() },
+    { id: 'hr', label: '水平分割线', hint: '---', keywords: 'hr divider line 分割线', icon: Minus, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
   ], [])
 
   const [bubbleState, setBubbleState] = useState<{
@@ -1328,6 +1339,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     text: string
     bold: boolean
     italic: boolean
+    underline: boolean
     strike: boolean
     highlight: boolean
     code: boolean
@@ -1399,6 +1411,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       setBubbleState(null)
       setSlashState(null)
       setTableBarPos(null)
+      setMathEditor(null)
+      setSelectedImageBar(null)
       return
     }
 
@@ -1406,13 +1420,13 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       const { from, to, empty } = editor.state.selection
 
       // 1. Bubble menu for non-empty text selection outside codeBlock
-      if (!empty && !editor.isActive('codeBlock')) {
+      if (preferencesRef.current.showBubbleMenu && !empty && !editor.isActive('codeBlock') && !editor.isActive('yamlFrontMatter')) {
         const text = editor.state.doc.textBetween(from, to, ' ').trim()
         if (text) {
           try {
             const startCoords = editor.view.coordsAtPos(from)
             const endCoords = editor.view.coordsAtPos(to)
-            const centerX = Math.max(170, Math.min(window.innerWidth - 170, (startCoords.left + endCoords.right) / 2))
+            const centerX = Math.max(190, Math.min(window.innerWidth - 190, (startCoords.left + endCoords.right) / 2))
             const topY = Math.max(54, Math.min(startCoords.top, endCoords.top) - 10)
             setBubbleState({
               x: centerX,
@@ -1420,6 +1434,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
               text,
               bold: editor.isActive('bold'),
               italic: editor.isActive('italic'),
+              underline: editor.isActive('underline'),
               strike: editor.isActive('strike'),
               highlight: editor.isActive('highlight'),
               code: editor.isActive('code'),
@@ -1438,7 +1453,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       }
 
       // 2. Slash command detection when caret is in a paragraph starting with "/"
-      if (empty && !editor.isActive('codeBlock')) {
+      if (preferencesRef.current.showSlashMenu && empty && !editor.isActive('codeBlock') && !editor.isActive('yamlFrontMatter')) {
         const $pos = editor.state.selection.$from
         const parent = $pos.parent
         if (parent.type.name === 'paragraph') {
@@ -1467,7 +1482,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         setSlashState(null)
       }
 
-      // 3. Table quick bar
+      // 3. Typora-style Table quick bar (positioned cleanly ABOVE the active table)
       if (editor.isActive('table')) {
         try {
           const domAt = editor.view.domAtPos(from)
@@ -1476,8 +1491,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           if (tableEl) {
             const rect = tableEl.getBoundingClientRect()
             setTableBarPos({
-              x: Math.min(window.innerWidth - 260, Math.max(16, rect.right - 250)),
-              y: Math.min(window.innerHeight - 72, rect.bottom + 6),
+              x: Math.min(window.innerWidth - 310, Math.max(16, rect.left)),
+              y: Math.max(46, rect.top - 36),
             })
           } else {
             setTableBarPos(null)
@@ -1521,7 +1536,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [executeSlashCommand, filteredSlashCommands, slashState])
 
-  // 滚动位置持久化：当前文档滚动时（rAF 节流）记录到 localStorage，按文档路径独立保存
+  // 滚动位置持久化
   useEffect(() => {
     if (!scrollPositionKey) return
     const key = `markdown-desk-scroll:${scrollPositionKey.toLowerCase().replace(/\\/g, '/')}`
@@ -1536,7 +1551,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         const ratio = max > 0 ? target.scrollTop / max : 0
         try {
           localStorage.setItem(key, String(Math.round(ratio * 10000) / 10000))
-        } catch { /* localStorage 不可用则忽略 */ }
+        } catch { /* ignore */ }
       })
     }
     target.addEventListener('scroll', onScroll, { passive: true })
@@ -1546,7 +1561,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
   }, [scrollPositionKey, getScrollTarget])
 
-  // 滚动位置恢复：切换文档/载入内容后延时多次应用，等待图片、Mermaid 等异步渲染抬高文档高度
+  // 滚动位置恢复
   useEffect(() => {
     if (!scrollPositionKey) return
     let saved: number | null = null
@@ -1554,7 +1569,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       const raw = localStorage.getItem(`markdown-desk-scroll:${scrollPositionKey.toLowerCase().replace(/\\/g, '/')}`)
       const parsed = raw == null ? Number.NaN : Number.parseFloat(raw)
       if (Number.isFinite(parsed) && parsed > 0 && parsed < 1) saved = parsed
-    } catch { /* localStorage 不可用则忽略 */ }
+    } catch { /* ignore */ }
     if (saved == null) return
 
     let cancelled = false
@@ -1577,8 +1592,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       if (!target) return
       const previousBehavior = target.style.scrollBehavior
       target.style.scrollBehavior = 'auto'
-      // 先跳到底部强制浏览器完成内容测量（content-visibility 惰性测量会导致 scrollHeight 偏低），
-      // 再按比例落位到阅读位置
       target.scrollTop = target.scrollHeight
       target.scrollTop = (target.scrollHeight - target.clientHeight) * saved
       target.style.scrollBehavior = previousBehavior
@@ -1600,7 +1613,11 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   }, [])
 
   useEffect(() => {
-    if (mode === 'source') setContextMenu(null)
+    if (mode === 'source') {
+      setContextMenu(null)
+      setMathEditor(null)
+      setSelectedImageBar(null)
+    }
   }, [mode])
 
   useEffect(() => {
@@ -1609,6 +1626,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       setBubbleState(null)
       setSlashState(null)
       setTableBarPos(null)
+      setSelectedImageBar(null)
     }
     window.addEventListener('resize', closeFloating)
     window.addEventListener('scroll', closeFloating, true)
@@ -1623,7 +1641,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     if (lastEditorMarkdownRef.current === markdown) return
     try {
       editor.commands.setContent(markdownForEditor(markdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
-      // Reset ProseMirror undo history when loading a different document so Ctrl+Z cannot leak across tabs
       const freshState = EditorState.create({
         schema: editor.state.schema,
         plugins: editor.state.plugins,
@@ -1632,7 +1649,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       editor.view.updateState(freshState)
       lastEditorMarkdownRef.current = markdown
     } catch (error) {
-      // 切换文档/载入内容解析失败：保留旧文档，避免渲染进程处于不一致状态；同时上报以便排查
       void window.desktop?.logToFile?.('error', 'Markdown 解析失败（setContent）', {
         message: error instanceof Error ? error.message : String(error),
         markdownChars: markdown.length,
@@ -1664,7 +1680,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           diagram.innerHTML = svg
           code.closest('pre')?.replaceWith(diagram)
         } catch {
-          // Keep the source block in the export when a diagram cannot be rendered.
+          // Keep source block
         }
       }
 
@@ -1682,7 +1698,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           })
           if (dataUrl) imgEl.src = dataUrl
         } catch {
-          // Keep original src if local file cannot be fetched.
+          // Keep original src
         }
       }
 
@@ -1733,7 +1749,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     }
   }, [getHtmlForExport])
 
-  // 整篇 PNG：在离屏容器里渲染完整文档（不受视口高度限制），再按容器实际高度截图
   const getPngForExport = useCallback(async () => {
     const body = await getHtmlForExport()
     const wrapper = document.createElement('div')
@@ -1741,7 +1756,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     wrapper.style.cssText = 'position:fixed;left:-100000px;top:0;width:880px;height:auto;overflow:visible;background:#ffffff;'
     const container = document.createElement('div')
     container.className = 'tiptap-editor mojian-document'
-    // 编辑器正文本地启用 content-visibility: auto，离屏渲染时高度会被折叠，必须显式展开才能截取整篇
     container.style.cssText = 'width:880px;min-height:0;padding:48px;box-sizing:border-box;background:#ffffff;color:#1f2937;content-visibility:visible;'
     container.innerHTML = body
     Array.from(container.children).forEach((child) => {
@@ -1767,7 +1781,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
   useImperativeHandle(ref, () => ({
     focus: () => {
-      if (mode === 'source') sourceRef.current?.focus()
+      if (mode === 'source') sourceEditorRef.current?.focus()
       else editor?.commands.focus()
     },
     loadMarkdown: (nextMarkdown) => {
@@ -1786,13 +1800,42 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     getPngForExport,
     toggleBold: () => editor?.chain().focus().toggleBold().run(),
     toggleItalic: () => editor?.chain().focus().toggleItalic().run(),
+    toggleUnderline: () => editor?.chain().focus().toggleUnderline().run(),
     toggleStrike: () => editor?.chain().focus().toggleStrike().run(),
     toggleHighlight: () => editor?.chain().focus().toggleHighlight().run(),
+    toggleSubscript: () => editor?.chain().focus().toggleSubscript().run(),
+    toggleSuperscript: () => editor?.chain().focus().toggleSuperscript().run(),
     toggleInlineCode: () => editor?.chain().focus().toggleCode().run(),
-    undo: () => editor?.chain().focus().undo().run(),
-    redo: () => editor?.chain().focus().redo().run(),
+    clearFormatting: () => editor?.chain().focus().unsetAllMarks().run(),
+    undo: () => {
+      if (mode === 'source') sourceEditorRef.current?.undo()
+      else editor?.chain().focus().undo().run()
+    },
+    redo: () => {
+      if (mode === 'source') sourceEditorRef.current?.redo()
+      else editor?.chain().focus().redo().run()
+    },
     setHeading: (level) => editor?.chain().focus().toggleHeading({ level }).run(),
     setParagraph: () => editor?.chain().focus().setParagraph().run(),
+    increaseHeadingLevel: () => {
+      if (!editor) return
+      const currentLevel = editor.getAttributes('heading').level as number | undefined
+      if (!currentLevel) {
+        editor.chain().focus().setHeading({ level: 6 }).run()
+      } else if (currentLevel > 1) {
+        editor.chain().focus().setHeading({ level: (currentLevel - 1) as 1 | 2 | 3 | 4 | 5 | 6 }).run()
+      }
+    },
+    decreaseHeadingLevel: () => {
+      if (!editor) return
+      const currentLevel = editor.getAttributes('heading').level as number | undefined
+      if (!currentLevel) return
+      if (currentLevel >= 6) {
+        editor.chain().focus().setParagraph().run()
+      } else {
+        editor.chain().focus().setHeading({ level: (currentLevel + 1) as 1 | 2 | 3 | 4 | 5 | 6 }).run()
+      }
+    },
     setLink: (url) => editor?.chain().focus().setLink({ href: url }).run(),
     insertTable: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     toggleBulletList: () => editor?.chain().focus().toggleBulletList().run(),
@@ -1800,16 +1843,46 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     toggleTaskList: () => editor?.chain().focus().toggleTaskList().run(),
     toggleBlockquote: () => editor?.chain().focus().toggleBlockquote().run(),
     toggleCodeBlock: () => editor?.chain().focus().toggleCodeBlock().run(),
+    insertMathBlock: () => {
+      editor?.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run()
+    },
+    insertToc: () => editor?.chain().focus().insertToc().run(),
+    insertYamlFrontMatter: () => editor?.chain().focus().insertYamlFrontMatter().run(),
     insertHorizontalRule: () => editor?.chain().focus().setHorizontalRule().run(),
     insertImage: (source, alt) => editor?.chain().focus().setImage({ src: source, alt }).run(),
+    copyAsMarkdown: async () => {
+      const text = mode === 'source'
+        ? (sourceEditorRef.current?.getValue() ?? markdown)
+        : markdownFromEditor(editor?.getMarkdown() ?? markdown, workspaceRootRef.current)
+      await copyText(text)
+      return true
+    },
+    copyAsHtml: async () => {
+      const html = editor?.getHTML() ?? ''
+      await copyText(html)
+      return true
+    },
+    pasteAsPlainText: async () => {
+      const text = await navigator.clipboard.readText()
+      if (!text) return
+      if (mode === 'source') {
+        const range = sourceEditorRef.current?.getSelectionRange() ?? { from: 0, to: 0 }
+        sourceEditorRef.current?.replaceRange(range.from, range.to, text)
+        return
+      }
+      editor?.chain().focus().command(({ tr, dispatch }) => {
+        if (dispatch) tr.insertText(text)
+        return true
+      }).run()
+    },
     getSelection: () => {
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source || source.selectionStart === source.selectionEnd) return null
-        const text = source.value.slice(source.selectionStart, source.selectionEnd)
+        const value = sourceEditorRef.current?.getValue() ?? markdown
+        const range = sourceEditorRef.current?.getSelectionRange()
+        if (!range || range.from === range.to) return null
+        const text = value.slice(range.from, range.to)
         if (!text.trim()) return null
-        const textBefore = source.value.slice(0, source.selectionStart)
-        const startLine = textBefore.split('\n').length
+        const startLine = value.slice(0, range.from).split('\n').length
         return {
           text,
           startLine,
@@ -1831,25 +1904,15 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     },
     replaceSelection: (replacement) => {
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source) return
-        const start = source.selectionStart
-        const end = source.selectionEnd
-        onSourceChangeRef.current(`${source.value.slice(0, start)}${replacement}${source.value.slice(end)}`)
-        window.requestAnimationFrame(() => {
-          source.focus()
-          source.setSelectionRange(start, start + replacement.length)
-        })
+        const range = sourceEditorRef.current?.getSelectionRange() ?? { from: 0, to: 0 }
+        sourceEditorRef.current?.replaceRange(range.from, range.to, replacement)
         return
       }
       editor?.chain().focus().deleteSelection().insertContent(replacement, { contentType: 'markdown' }).run()
     },
     replaceDocument: (replacement) => {
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source) return
-        onSourceChangeRef.current(replacement)
-        window.requestAnimationFrame(() => source.focus())
+        sourceEditorRef.current?.replaceAll(replacement)
         return
       }
       editor?.chain().focus().selectAll().insertContent(replacement, { contentType: 'markdown' }).run()
@@ -1857,9 +1920,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     selectLine: (line) => {
       cancelScrollRestoreRef.current?.()
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source) return
-        selectSourceLine(source, line)
+        sourceEditorRef.current?.selectLine(line)
         return
       }
       if (!editor) return
@@ -1888,9 +1949,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     },
     selectHeading: (headingIndex, sourceLine) => {
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source) return
-        selectSourceLine(source, sourceLine)
+        sourceEditorRef.current?.selectLine(sourceLine)
         return
       }
       if (!editor) return
@@ -1920,14 +1979,11 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     },
     moveSection: (headingIndex, targetHeadingIndex, position) => {
       if (mode === 'source') {
-        const source = sourceRef.current
-        if (!source) return false
-        const nextMarkdown = moveOutlineSection(source.value, headingIndex, targetHeadingIndex, position)
+        const current = sourceEditorRef.current?.getValue() ?? markdown
+        const nextMarkdown = moveOutlineSection(current, headingIndex, targetHeadingIndex, position)
         if (nextMarkdown === null) return false
-        source.focus()
-        source.setSelectionRange(0, source.value.length)
-        // 通过 execCommand 写入，使一次章节移动成为源码编辑器的单个撤销步骤
-        return document.execCommand('insertText', false, nextMarkdown)
+        sourceEditorRef.current?.replaceAll(nextMarkdown)
+        return true
       }
       if (!editor) return false
 
@@ -1942,7 +1998,6 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       if (sourceBlock === undefined || targetBlock === undefined || sourceBlock === targetBlock) return false
       if (levelAt(sourceBlock) !== levelAt(targetBlock)) return false
 
-      // 章节止于下一个同级或更高级标题之前，因此被移动的章节自然带上全部子章节
       const sectionEnd = headingBlocks.find((index) => index > sourceBlock && levelAt(index) <= levelAt(sourceBlock)) ?? blocks.length
       const targetEnd = headingBlocks.find((index) => index > targetBlock && levelAt(index) <= levelAt(targetBlock)) ?? blocks.length
       if (targetBlock < sectionEnd && targetBlock > sourceBlock) return false
@@ -1972,20 +2027,16 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       if (!query || getSearchPatternError(query, options)) return false
       const matches = getCurrentSearchMatches(query, options)
       if (!matches.length) return false
-      const source = mode === 'source' ? sourceRef.current : null
-      const selectionFrom = source?.selectionStart ?? editor?.state.selection.from ?? 0
-      const selectionTo = source?.selectionEnd ?? editor?.state.selection.to ?? selectionFrom
+      const sourceRange = mode === 'source' ? sourceEditorRef.current?.getSelectionRange() : null
+      const selectionFrom = sourceRange?.from ?? editor?.state.selection.from ?? 0
+      const selectionTo = sourceRange?.to ?? editor?.state.selection.to ?? selectionFrom
       const activeMatch = matches.find((match) => match.from === selectionFrom && match.to === selectionTo)
         ?? selectSearchMatch(matches, false)?.match
       if (!activeMatch) return false
 
       const replacementText = replaceTextMatch(activeMatch, query, replacement, options)
-      if (source) {
-        onSourceChangeRef.current(`${source.value.slice(0, activeMatch.from)}${replacementText}${source.value.slice(activeMatch.to)}`)
-        window.requestAnimationFrame(() => {
-          source.focus()
-          source.setSelectionRange(activeMatch.from, activeMatch.from + replacementText.length)
-        })
+      if (mode === 'source') {
+        sourceEditorRef.current?.replaceRange(activeMatch.from, activeMatch.to, replacementText)
         return true
       }
       if (!editor) return false
@@ -1999,15 +2050,13 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       if (!query || getSearchPatternError(query, options)) return 0
       const matches = getCurrentSearchMatches(query, options)
       if (!matches.length) return 0
-      const source = mode === 'source' ? sourceRef.current : null
-      if (source) {
-        let nextMarkdown = source.value
+      if (mode === 'source') {
+        let nextMarkdown = sourceEditorRef.current?.getValue() ?? markdown
         for (const match of [...matches].reverse()) {
           const replacementText = replaceTextMatch(match, query, replacement, options)
           nextMarkdown = `${nextMarkdown.slice(0, match.from)}${replacementText}${nextMarkdown.slice(match.to)}`
         }
-        onSourceChangeRef.current(nextMarkdown)
-        window.requestAnimationFrame(() => source.focus())
+        sourceEditorRef.current?.replaceAll(nextMarkdown)
         return matches.length
       }
       if (!editor) return 0
@@ -2022,50 +2071,66 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       editor.commands.focus()
       return matches.length
     },
-  }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, getPngForExport, mode, selectSearchMatch, workspaceRoot])
+  }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, getPngForExport, markdown, mode, selectSearchMatch, workspaceRoot])
 
-  useEffect(() => {
-    if (mode !== 'source') return
-    const syncHeight = () => {
-      const el = sourceRef.current
-      if (!el) return
-      el.style.height = 'auto'
-      el.style.height = `${el.scrollHeight}px`
+  const renderedMathPreview = useMemo(() => {
+    if (!mathEditor) return ''
+    try {
+      return katex.renderToString(mathEditor.latex || '\\text{ }', {
+        displayMode: mathEditor.kind === 'block',
+        throwOnError: false,
+      })
+    } catch {
+      return ''
     }
-    syncHeight()
-    window.addEventListener('resize', syncHeight)
-    return () => window.removeEventListener('resize', syncHeight)
-  }, [markdown, mode])
+  }, [mathEditor])
+
+  const commitMathEditor = useCallback(() => {
+    if (!mathEditor || !editor) return
+    const nextLatex = mathEditor.latex.trim()
+    if (!nextLatex) {
+      if (mathEditor.kind === 'inline') editor.commands.deleteInlineMath({ pos: mathEditor.pos })
+      else editor.commands.deleteBlockMath({ pos: mathEditor.pos })
+    } else if (mathEditor.kind === 'inline') {
+      editor.commands.updateInlineMath({ latex: nextLatex, pos: mathEditor.pos })
+    } else {
+      editor.commands.updateBlockMath({ latex: nextLatex, pos: mathEditor.pos })
+    }
+    setMathEditor(null)
+    editor.commands.focus()
+  }, [editor, mathEditor])
+
+  const updateSelectedImageWidth = useCallback((width: string | null) => {
+    if (!selectedImageBar || !editor) return
+    const node = editor.state.doc.nodeAt(selectedImageBar.pos)
+    if (!node || node.type.name !== 'image') return
+    const tr = editor.state.tr.setNodeMarkup(selectedImageBar.pos, undefined, {
+      ...node.attrs,
+      width,
+    })
+    editor.view.dispatch(tr)
+    setSelectedImageBar((prev) => (prev ? { ...prev, width } : null))
+  }, [editor, selectedImageBar])
 
   if (mode === 'source') {
-    const lineCount = Math.max(1, markdown.split(/\r?\n/).length)
     return (
-      <div className="source-editor-wrap">
-        <div ref={sourceGutterRef} className="source-line-numbers" aria-hidden="true">
-          {Array.from({ length: lineCount }, (_, index) => <span key={index}>{index + 1}</span>)}
-        </div>
-        <textarea
-          ref={sourceRef}
-          className="source-editor"
-          value={markdown}
-          aria-label="Markdown 源码编辑器"
-          spellCheck="false"
-          wrap="soft"
-          onChange={(event) => onSourceChange(event.target.value)}
-          onSelect={(event) => {
-            const textarea = event.currentTarget
-            const textBefore = textarea.value.slice(0, textarea.selectionStart)
-            const lines = textBefore.split('\n')
-            onCursorChange({ line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 })
-          }}
-        />
-      </div>
+      <SourceCodeEditor
+        ref={sourceEditorRef}
+        value={markdown}
+        indentSize={preferences.indentSize}
+        autoPair={preferences.autoPair}
+        enableTypewriter={enableTypewriter}
+        onChange={onSourceChange}
+        onCursorChange={onCursorChange}
+        onSelectionChange={onSelectionChange}
+      />
     )
   }
 
   return (
     <div className="editor-content-wrap">
       <EditorContent editor={editor} />
+
       {bubbleState && editor && (
         <div
           className="editor-bubble-menu"
@@ -2118,6 +2183,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             <>
               <button type="button" className={`bubble-btn${bubbleState.bold ? ' is-active' : ''}`} title="加粗 (Ctrl+B)" onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={14} /></button>
               <button type="button" className={`bubble-btn${bubbleState.italic ? ' is-active' : ''}`} title="斜体 (Ctrl+I)" onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
+              <button type="button" className={`bubble-btn${bubbleState.underline ? ' is-active' : ''}`} title="下划线 (Ctrl+U)" onClick={() => editor.chain().focus().toggleUnderline().run()}><UnderlineIcon size={14} /></button>
               <button type="button" className={`bubble-btn${bubbleState.strike ? ' is-active' : ''}`} title="删除线" onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></button>
               <button type="button" className={`bubble-btn${bubbleState.highlight ? ' is-active' : ''}`} title="高亮" onClick={() => editor.chain().focus().toggleHighlight().run()}><Highlighter size={14} /></button>
               <button type="button" className={`bubble-btn${bubbleState.code ? ' is-active' : ''}`} title="行内代码" onClick={() => editor.chain().focus().toggleCode().run()}><Code size={14} /></button>
@@ -2183,6 +2249,93 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             <button type="button" className="table-quick-align-button" aria-label="左对齐当前列" title="左对齐当前列" onClick={() => alignCurrentTableColumn('left')}><AlignLeft size={13} /></button>
             <button type="button" className="table-quick-align-button" aria-label="居中当前列" title="居中当前列" onClick={() => alignCurrentTableColumn('center')}><AlignCenter size={13} /></button>
             <button type="button" className="table-quick-align-button" aria-label="右对齐当前列" title="右对齐当前列" onClick={() => alignCurrentTableColumn('right')}><AlignRight size={13} /></button>
+          </div>
+          <span className="table-quick-bar-separator" aria-hidden="true" />
+          <button type="button" className="table-quick-delete-btn" title="删除表格" onClick={() => editor.chain().focus().deleteTable().run()}><Trash2 size={12} /></button>
+        </div>
+      )}
+
+      {selectedImageBar && (
+        <div
+          className="image-quick-bar"
+          style={{ left: `${selectedImageBar.x}px`, top: `${selectedImageBar.y}px` }}
+          role="toolbar"
+          aria-label="图片缩放与预览"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {(['25%', '50%', '75%', '100%'] as const).map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              className={selectedImageBar.width === pct ? 'is-active' : ''}
+              onClick={() => updateSelectedImageWidth(pct === '100%' ? null : pct)}
+            >
+              {pct}
+            </button>
+          ))}
+          <span className="table-quick-bar-separator" aria-hidden="true" />
+          <button
+            type="button"
+            title="全屏预览"
+            onClick={() => {
+              onOpenPreviewRef.current({ kind: 'image', src: selectedImageBar.src, alt: selectedImageBar.alt })
+              setSelectedImageBar(null)
+            }}
+          >
+            <Maximize2 size={12} />
+          </button>
+        </div>
+      )}
+
+      {mathEditor && (
+        <div
+          className="math-editor-popover"
+          style={{ left: `${mathEditor.x}px`, top: `${mathEditor.y}px` }}
+          role="dialog"
+          aria-label="编辑数学公式"
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <div className="math-editor-header">
+            <span>{mathEditor.kind === 'block' ? '块级公式 (LaTeX)' : '行内公式 (LaTeX)'}</span>
+            <span className="math-editor-hint">Ctrl+Enter 保存 · Esc 取消</span>
+          </div>
+          <textarea
+            autoFocus
+            rows={mathEditor.kind === 'block' ? 3 : 1}
+            value={mathEditor.latex}
+            placeholder="输入 LaTeX 公式…"
+            onChange={(event) => setMathEditor((prev) => (prev ? { ...prev, latex: event.target.value } : null))}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                setMathEditor(null)
+              } else if (event.key === 'Enter' && (mathEditor.kind === 'inline' || event.ctrlKey || event.metaKey)) {
+                event.preventDefault()
+                commitMathEditor()
+              }
+            }}
+          />
+          <div
+            className="math-editor-preview"
+            dangerouslySetInnerHTML={{ __html: renderedMathPreview }}
+          />
+          <div className="math-editor-actions">
+            <button
+              type="button"
+              className="math-editor-btn is-danger"
+              onClick={() => {
+                if (mathEditor.kind === 'inline') editor?.commands.deleteInlineMath({ pos: mathEditor.pos })
+                else editor?.commands.deleteBlockMath({ pos: mathEditor.pos })
+                setMathEditor(null)
+                editor?.commands.focus()
+              }}
+            >
+              删除
+            </button>
+            <div className="math-editor-actions-right">
+              <button type="button" className="math-editor-btn" onClick={() => setMathEditor(null)}>取消</button>
+              <button type="button" className="math-editor-btn is-primary" onClick={commitMathEditor}>完成</button>
+            </div>
           </div>
         </div>
       )}
