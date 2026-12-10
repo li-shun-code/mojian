@@ -671,6 +671,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const extensions = useMemo(() => [
     StarterKit.configure({
       codeBlock: false,
+      underline: false,
       link: {
         openOnClick: false,
         autolink: true,

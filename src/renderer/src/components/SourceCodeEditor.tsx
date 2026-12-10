@@ -41,7 +41,7 @@ const typoraSourceHighlight = HighlightStyle.define([
   { tag: tags.link, color: 'var(--accent)', textDecoration: 'underline' },
   { tag: tags.url, color: 'var(--accent)', opacity: '0.85' },
   { tag: tags.quote, color: 'var(--muted)', fontStyle: 'italic' },
-  { tag: [tags.monospace, tags.code], color: 'var(--cm-code, #c7254e)', fontFamily: 'var(--font-mono)' },
+  { tag: tags.monospace, color: 'var(--cm-code, #c7254e)', fontFamily: 'var(--font-mono)' },
   { tag: [tags.processingInstruction, tags.meta, tags.punctuation], color: 'var(--subtle)' },
   { tag: tags.keyword, color: 'var(--cm-keyword, #cf222e)' },
   { tag: tags.string, color: 'var(--cm-string, #0a3069)' },
@@ -268,5 +268,5 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
     },
   }), [value])
 
-  return <div ref={hostRef} className="source-codemirror-wrap" />
+  return <div ref={hostRef} className="source-codemirror-wrap source-editor" />
 })

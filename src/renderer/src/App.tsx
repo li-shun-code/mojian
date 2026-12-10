@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import {
   AlertTriangle,
   AlignCenter,
+  Camera,
   ChevronLeft,
   Code2,
   Columns2,
@@ -1124,7 +1125,7 @@ export function App() {
       case 'file.open': void window.desktop.openMarkdownDialog(); break
       case 'file.quickOpen': setQuickOpenQuery(''); setQuickOpenOpen(true); break
       case 'file.revealInFolder':
-        if (activePath) void window.desktop.revealInFolder(activePath)
+        if (activePath) void window.desktop.showInFolder(activePath)
         else showNotice('当前文档尚未保存到本地')
         break
       case 'file.save': void saveDocument(); break

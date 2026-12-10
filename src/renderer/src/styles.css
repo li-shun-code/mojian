@@ -4679,7 +4679,7 @@ kbd {
 
 /* Typora flat sidebar tabs */
 .sidebar {
-  background: var(--sidebar-bg, #fafafa);
+  background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
 
@@ -4737,7 +4737,7 @@ kbd {
   min-height: 28px;
   padding: 0 12px;
   font-size: 12px;
-  background: var(--bg);
+  background: var(--canvas);
   border-top: 1px solid var(--border);
 }
 
@@ -4804,7 +4804,7 @@ kbd {
 .code-action-button:hover {
   color: var(--text);
   border-color: var(--border-strong, var(--border));
-  background: var(--bg);
+  background: var(--canvas);
 }
 
 .theme-dark .code-action-button {
@@ -4844,7 +4844,7 @@ kbd {
 .code-lang-footer .code-lang-select:hover,
 .code-lang-footer .code-lang-select:focus {
   opacity: 1;
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
+  background: var(--surface-hover);
   color: var(--text);
   outline: none;
 }
@@ -4963,7 +4963,7 @@ kbd {
 }
 
 .typora-toc-item:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.04));
+  background: var(--surface-hover);
   text-decoration: underline;
 }
 
@@ -5168,7 +5168,7 @@ kbd {
   padding: 7px 9px;
   border-radius: 5px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -5213,7 +5213,7 @@ kbd {
 }
 
 .math-editor-btn:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
+  background: var(--surface-hover);
 }
 
 .math-editor-btn.is-primary {
@@ -5279,7 +5279,7 @@ kbd {
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--canvas);
 }
 
 .settings-pref-row {

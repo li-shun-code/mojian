@@ -34,7 +34,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &export_submenu,
             &MenuItem::with_id(app, "file.print", "打印…", true, Some("CmdOrCtrl+P"))?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "settings.open", "偏好设置…", true, Some("CmdOrCtrl+,"))?,
+            &MenuItem::with_id(app, "settings.open", "偏好设置…", true, Some("CmdOrCtrl+Comma"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::quit(app, Some("退出"))?,
         ],
@@ -75,8 +75,8 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &MenuItem::with_id(app, "paragraph.heading6", "六级标题", true, Some("CmdOrCtrl+6"))?,
             &MenuItem::with_id(app, "paragraph.paragraph", "段落", true, Some("CmdOrCtrl+0"))?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "paragraph.increaseHeading", "提升标题级别", true, Some("CmdOrCtrl+]"))?,
-            &MenuItem::with_id(app, "paragraph.decreaseHeading", "降低标题级别", true, Some("CmdOrCtrl+["))?,
+            &MenuItem::with_id(app, "paragraph.increaseHeading", "提升标题级别", true, Some("CmdOrCtrl+BracketRight"))?,
+            &MenuItem::with_id(app, "paragraph.decreaseHeading", "降低标题级别", true, Some("CmdOrCtrl+BracketLeft"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "paragraph.table", "表格", true, Some("CmdOrCtrl+T"))?,
             &MenuItem::with_id(app, "paragraph.codeBlock", "代码块", true, Some("CmdOrCtrl+Shift+K"))?,
@@ -101,7 +101,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &MenuItem::with_id(app, "format.bold", "加粗", true, Some("CmdOrCtrl+B"))?,
             &MenuItem::with_id(app, "format.italic", "斜体", true, Some("CmdOrCtrl+I"))?,
             &MenuItem::with_id(app, "format.underline", "下划线", true, Some("CmdOrCtrl+U"))?,
-            &MenuItem::with_id(app, "format.inlineCode", "代码", true, Some("CmdOrCtrl+Shift+`"))?,
+            &MenuItem::with_id(app, "format.inlineCode", "代码", true, Some("CmdOrCtrl+Shift+Backquote"))?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "format.strike", "删除线", true, Some("CmdOrCtrl+Shift+X"))?,
             &MenuItem::with_id(app, "format.highlight", "高亮", true, None::<&str>)?,
@@ -111,7 +111,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &MenuItem::with_id(app, "format.link", "超链接", true, Some("CmdOrCtrl+K"))?,
             &MenuItem::with_id(app, "format.image", "图像", true, Some("CmdOrCtrl+Shift+I"))?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "format.clearFormat", "清除样式", true, Some("CmdOrCtrl+\\"))?,
+            &MenuItem::with_id(app, "format.clearFormat", "清除样式", true, Some("CmdOrCtrl+Backslash"))?,
         ],
     )?;
 
@@ -160,8 +160,6 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
         &[
             &MenuItem::with_id(app, "help.shortcuts", "快捷键参考", true, None::<&str>)?,
             &MenuItem::with_id(app, "help.welcomeDocument", "功能全景指南", true, None::<&str>)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "settings.open", "偏好设置…", true, Some("CmdOrCtrl+,"))?,
         ],
     )?;
 
