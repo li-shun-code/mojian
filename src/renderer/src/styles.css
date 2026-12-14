@@ -4652,7 +4652,7 @@ kbd {
 }
 
 /* ==========================================================================
-   Typora Visual Fidelity & Extended Components
+   Extended Visual Fidelity & Components
    ========================================================================== */
 
 /* Editor canvas sizing from Preferences */
@@ -4672,12 +4672,12 @@ kbd {
   font-size: calc(var(--editor-font-size, 16px) * var(--editor-zoom, 1));
 }
 
-/* Single-tab auto-hide (Typora minimalist window option) */
+/* Single-tab auto-hide (minimalist window option) */
 .app-shell.is-single-tab-hidden .document-tabs-bar {
   display: none;
 }
 
-/* Typora flat sidebar tabs */
+/* Flat sidebar tabs */
 .sidebar {
   background: var(--sidebar);
   border-right: 1px solid var(--border);
@@ -4731,7 +4731,7 @@ kbd {
   background: var(--accent);
 }
 
-/* Typora slim seamless status bar */
+/* Slim seamless status bar */
 .status-bar {
   height: 28px;
   min-height: 28px;
@@ -4747,7 +4747,7 @@ kbd {
   border-radius: 4px;
 }
 
-/* Typora clean code block: hover-only top-right toolbar + bottom-right lang selector */
+/* Clean code block: hover-only top-right toolbar + bottom-right lang selector */
 .code-block-wrapper {
   position: relative;
   margin: 1em 0;
@@ -4849,7 +4849,7 @@ kbd {
   outline: none;
 }
 
-/* Typora clean images & math blocks (no heavy card shadows) */
+/* Clean images & math blocks (no heavy card shadows) */
 .tiptap-editor img {
   box-shadow: none !important;
   border-radius: 2px;
@@ -4882,7 +4882,7 @@ kbd {
   background: rgba(65, 131, 196, 0.09);
 }
 
-/* Typora YAML Front Matter */
+/* YAML Front Matter */
 .yaml-front-matter {
   position: relative;
   margin: 0 0 1.4em;
@@ -4923,8 +4923,8 @@ kbd {
   white-space: pre-wrap;
 }
 
-/* Typora [TOC] Live Block */
-.typora-toc-block {
+/* [TOC] Live Block */
+.mojian-toc-block {
   margin: 1.2em 0;
   padding: 12px 16px;
   border: 1px solid var(--border);
@@ -4933,7 +4933,7 @@ kbd {
   user-select: none;
 }
 
-.typora-toc-title {
+.mojian-toc-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
@@ -4942,13 +4942,13 @@ kbd {
   margin-bottom: 8px;
 }
 
-.typora-toc-list {
+.mojian-toc-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.typora-toc-item {
+.mojian-toc-item {
   display: block;
   width: 100%;
   text-align: left;
@@ -4962,19 +4962,19 @@ kbd {
   cursor: pointer;
 }
 
-.typora-toc-item:hover {
+.mojian-toc-item:hover {
   background: var(--surface-hover);
   text-decoration: underline;
 }
 
-.typora-toc-empty {
+.mojian-toc-empty {
   font-size: 13px;
   color: var(--muted);
   font-style: italic;
 }
 
-/* Typora Footnote Reference */
-.typora-footnote-ref {
+/* Footnote Reference */
+.mojian-footnote-ref {
   display: inline;
   font-size: 0.78em;
   line-height: 1;
@@ -4982,7 +4982,7 @@ kbd {
   margin: 0 1px;
 }
 
-.typora-footnote-ref a {
+.mojian-footnote-ref a {
   color: var(--accent);
   text-decoration: none;
   padding: 0 2px;
@@ -4990,12 +4990,12 @@ kbd {
   cursor: pointer;
 }
 
-.typora-footnote-ref a:hover {
+.mojian-footnote-ref a:hover {
   text-decoration: underline;
   background: rgba(65, 131, 196, 0.12);
 }
 
-/* GitHub / Typora Alerts ([!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]) */
+/* GitHub Alerts ([!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]) */
 .tiptap-editor blockquote.md-alert {
   border-left-width: 4px !important;
   border-radius: 0 4px 4px 0;
@@ -5087,7 +5087,7 @@ kbd {
 }
 .theme-dark .tiptap-editor blockquote.md-alert-caution::before { color: #f85149; }
 
-/* Typora Image Quick Resize Bar */
+/* Image Quick Resize Bar */
 .image-quick-bar {
   position: fixed;
   transform: translate(-50%, -100%);
@@ -5130,7 +5130,7 @@ kbd {
   background: rgba(207, 34, 46, 0.12) !important;
 }
 
-/* Typora Math LaTeX Popover Editor */
+/* Math LaTeX Popover Editor */
 .math-editor-popover {
   position: fixed;
   z-index: 70;
@@ -5227,7 +5227,7 @@ kbd {
   border-color: rgba(207, 34, 46, 0.3);
 }
 
-/* CodeMirror 6 Source Mode (Typora Source Code Mode) */
+/* CodeMirror 6 Source Mode */
 .source-codemirror-wrap {
   width: 100%;
   min-height: calc(100vh - 120px);

@@ -1,4 +1,4 @@
-# Typora 启发的编辑工作流迭代
+# 编辑工作流迭代
 
 > 日期：2026-12-01
 > 状态：已分票，实施进行中
@@ -66,7 +66,7 @@ Mojian 已支持 Markdown 表格、图片、文档大纲和 HTML/PDF/DOCX 导出
 
 ## Out of Scope
 
-- 追求完整 Typora 功能一致性或复刻 Typora 的内部实现。
+- 追求完整复制外部编辑器的功能一致性或复刻其内部实现。
 - 在线图床、图片上传、TextBundle、图片格式转换和批量压缩。
 - Pandoc 支持的 EPUB、ODT、RTF、LaTeX 等格式与可配置导出配置档。
 - 管理 `assets` 目录之外的图片文件。
@@ -75,9 +75,9 @@ Mojian 已支持 Markdown 表格、图片、文档大纲和 HTML/PDF/DOCX 导出
 
 ## Further Notes
 
-- 功能参照 Typora 官方文档，但 Mojian 按自己的工作区与双运行时结构实现。当前 Typora 官方文档标记为 v2.0 beta，本 spec 仅采纳用户确认的行为，不把其他 beta 功能视为要求。
-- 现有 2026-09-04 编辑器稳定性与 Typora 体验设计记录不被本 spec 覆盖；本迭代只处理这里列明的四组功能。
-- 参考来源：[Typora 表格](https://docs.typora.io/guide/tables)、[Typora 图片](https://docs.typora.io/guide/images)、[Typora 大纲](https://docs.typora.io/guide/detail-panel)、[Typora 导出](https://docs.typora.io/guide/export)。
+- Mojian 按自己的工作区与双运行时结构实现。本 spec 仅采纳用户确认的行为，不把其他外部特性视为要求。
+- 现有 2026-09-04 编辑器稳定性与编辑体验设计记录不被本 spec 覆盖；本迭代只处理这里列明的四组功能。
+- 聚焦四组核心能力：表格列对齐、图片资产管理、大纲章节重排、无样式 HTML 与整篇 PNG 导出。
 
 ## Implementation Tickets
 

@@ -30,7 +30,7 @@ type SourceCodeEditorProps = {
   onSelectionChange?: (selectedText: string) => void
 }
 
-const typoraSourceHighlight = HighlightStyle.define([
+const mojianSourceHighlight = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.35em', color: 'var(--text)' },
   { tag: tags.heading2, fontWeight: '700', fontSize: '1.22em', color: 'var(--text)' },
   { tag: tags.heading3, fontWeight: '600', fontSize: '1.12em', color: 'var(--text)' },
@@ -49,7 +49,7 @@ const typoraSourceHighlight = HighlightStyle.define([
   { tag: tags.number, color: 'var(--cm-number, #0550ae)' },
 ])
 
-const typoraSourceTheme = EditorView.theme({
+const mojianSourceTheme = EditorView.theme({
   '&': {
     color: 'var(--text)',
     backgroundColor: 'transparent',
@@ -159,8 +159,8 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
         bracketMatching(),
         EditorView.lineWrapping,
         markdown({ base: markdownLanguage, codeLanguages: languages }),
-        syntaxHighlighting(typoraSourceHighlight),
-        typoraSourceTheme,
+        syntaxHighlighting(mojianSourceHighlight),
+        mojianSourceTheme,
         indentCompartment.current.of(indentUnit.of(' '.repeat(indentSize))),
         autoPairCompartment.current.of(autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),

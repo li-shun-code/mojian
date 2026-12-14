@@ -1,12 +1,12 @@
 # 自定义文档主题规范
 
-Mojian 内置 GitHub、Gothic、Newsprint、Night、Pixyll、Whitey 六种 Typora 经典主题风格，切换时同时更新文档区域和应用界面的配色。自定义主题是一个 `.css` 文件；导入后以文件名作为主题名称，保存在本机应用数据目录并由所有文档共用。自定义 CSS 仅作用于可视化 Markdown 文档区域及 HTML、PDF、Word 导出。
+Mojian 内置 GitHub、Gothic、Newsprint、Night、Pixyll、Whitey 六种经典主题风格，切换时同时更新文档区域和应用界面的配色。自定义主题是一个 `.css` 文件；导入后以文件名作为主题名称，保存在本机应用数据目录并由所有文档共用。自定义 CSS 仅作用于可视化 Markdown 文档区域及 HTML、PDF、Word 导出。
 
 ## 样式作用域
 
 导入的 CSS 会在 `.mojian-document` 作用域内生效。CSS 文件中使用 `:scope` 指代文档区域根节点，使用 `:scope h1`、`:scope p` 等选择器设置文档元素。侧栏、设置、源码编辑器和系统标题栏不受自定义 CSS 影响。
 
-不要编写 `body`、`:root`、`.app-shell` 等全局选择器。Mojian 不会直接应用 Typora 旧版主题中面向 `body` 或 `#write` 的全局 CSS；需要按本规范调整选择器。
+不要编写 `body`、`:root`、`.app-shell` 等全局选择器。Mojian 不会直接应用传统 Markdown 主题中面向 `body` 或 `#write` 的全局 CSS；需要按本规范调整选择器。
 
 ## 示例
 

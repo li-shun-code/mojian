@@ -67,7 +67,7 @@ export function DocumentThemesTab({ selectedThemeId, onSelectTheme }: DocumentTh
       <div className="settings-theme-library">
         <div className="settings-theme-library-heading">
           <div>
-            <h3>Typora 经典内置主题</h3>
+            <h3>经典内置主题</h3>
             <p>GitHub、Gothic、Newsprint、Night、Pixyll、Whitey，以及你导入的自定义主题。</p>
           </div>
           <button

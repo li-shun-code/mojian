@@ -552,7 +552,7 @@ export function SettingsModal({
                 <div className="settings-pref-row">
                   <div className="settings-pref-info">
                     <strong>仅单个文档时自动隐藏标签栏</strong>
-                    <span>接近 Typora 极简单窗口视觉，打开多文档时自动显示</span>
+                    <span>保持极简单窗口视觉，打开多文档时自动显示</span>
                   </div>
                   <label className="settings-switch">
                     <input
@@ -669,7 +669,7 @@ export function SettingsModal({
 
           {activeTab === 'markdown' && (
             <div className="settings-pref-tab">
-              <p className="settings-section-desc">启用或关闭 Typora 兼容的 Markdown 扩展语法特性。</p>
+              <p className="settings-section-desc">启用或关闭 Markdown 扩展语法特性。</p>
               <div className="settings-pref-group">
                 <div className="settings-pref-row">
                   <div className="settings-pref-info">
@@ -688,7 +688,7 @@ export function SettingsModal({
                 <div className="settings-pref-row">
                   <div className="settings-pref-info">
                     <strong>上下标语法（^上标^ / ~下标~）</strong>
-                    <span>支持化学式（H~2~O）与幂次（X^2^）的 Typora 语法</span>
+                    <span>支持化学式（H~2~O）与幂次（X^2^）的扩展语法</span>
                   </div>
                   <label className="settings-switch">
                     <input

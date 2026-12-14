@@ -43,8 +43,8 @@
   - 支持 **HTML、PDF、Word（DOCX）** 导出及系统原生打印，保留文档图片和公式/流程图。
 - 🎨 **舒适的设计与交互**：
   - 专注模式（F8）淡化非当前段落并隐藏侧栏；打字机模式（F9）将光标所在行保持在屏幕中央。
-  - 内置 GitHub、Gothic、Newsprint、Night、Pixyll、Whitey 六款 Typora 经典主题，并支持导入自定义 CSS 主题。
-  - 兼容 Typora / 经典编辑器的常用快捷键体系。
+  - 内置 GitHub、Gothic、Newsprint、Night、Pixyll、Whitey 六款经典主题，并支持导入自定义 CSS 主题。
+  - 兼容主流 Markdown 编辑器的常用快捷键体系。
 
 ---
 

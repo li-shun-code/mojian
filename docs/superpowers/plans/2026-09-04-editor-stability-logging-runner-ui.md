@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 建立写入安装目录（失败回退用户目录）的日志体系以定位并修复渲染进程崩溃，重构代码执行为「对话框式」不污染文档，修复 Python 中文乱码与 Windows 下 bash 执行策略，并完成 Typora 对齐与 UI 打磨。
+**Goal:** 建立写入安装目录（失败回退用户目录）的日志体系以定位并修复渲染进程崩溃，重构代码执行为「对话框式」不污染文档，修复 Python 中文乱码与 Windows 下 bash 执行策略，并完成 Markdown 编辑体验对齐与 UI 打磨。
 
 **Architecture:** Electron 主进程新增零依赖文件日志模块；渲染层经 preload 暴露的 `logToFile` 上报错误；代码执行从文档内嵌输出面板迁移为独立 `CodeRunnerDialog`（临时副本编辑，不写回文档）；`RunnerService` 统一处理环境变量注入与 Windows 平台适配。
 
@@ -1405,7 +1405,7 @@ git commit -m "feat: Windows 下 bash 执行改为 Git Bash 优先、缺失时 P
 
 ---
 
-## Task 11: Typora 对齐——挂载输入即时渲染 + 分割线/重做快捷键
+## Task 11: 编辑体验对齐——挂载输入即时渲染 + 分割线/重做快捷键
 
 **Files:**
 - Modify: `src/renderer/src/components/MarkdownEditor.tsx`（新增 `MarkdownTyping` 扩展、`redo` 命令暴露）
@@ -1445,7 +1445,7 @@ import { nodeInputRule } from '@tiptap/core'
 在模块级（`mermaid.initialize` 之后）定义：
 
 ```ts
-/** Typora 风格输入即渲染：挂载已有的 markdown-input-rules */
+/** 所见即所得输入即渲染：挂载已有的 markdown-input-rules */
 const MarkdownTyping = Extension.create({
   name: 'markdownTyping',
   addInputRules() {
@@ -1514,7 +1514,7 @@ Run: `npm run typecheck && npm run lint && npx vitest run tests/markdown-input-r
 
 ```bash
 git add src/renderer/src/components/MarkdownEditor.tsx src/renderer/src/App.tsx tests/markdown-input-rules.test.ts
-git commit -m "feat: 挂载输入即渲染规则（对齐 Typora），补充分割线与重做快捷键"
+git commit -m "feat: 挂载输入即渲染规则，补充分割线与重做快捷键"
 ```
 
 ---
@@ -1576,4 +1576,4 @@ git commit -m "style: 基于 ui-ux-pro 审查统一编辑器、侧栏、设置�
 | 三、代码运行对话框 | Task 5、6、7、8 |
 | 四、Python 中文乱码 | Task 9 |
 | 五、bash→PowerShell | Task 10 |
-| 六、Typora 对齐 + UI | Task 11、12 |
+| 六、编辑体验对齐 + UI | Task 11、12 |

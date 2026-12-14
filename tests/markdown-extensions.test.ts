@@ -17,15 +17,15 @@ import {
   FootnoteRef,
   GitHubAlerts,
   TableOfContents,
-  TyporaImage,
-  TyporaSubscript,
-  TyporaSuperscript,
-  TyporaUnderline,
+  MojianImage,
+  MojianSubscript,
+  MojianSuperscript,
+  MojianUnderline,
   YamlFrontMatter,
-} from '../src/renderer/src/extensions/typora-extensions'
+} from '../src/renderer/src/extensions/markdown-extensions'
 import { WELCOME_DOCUMENT_MARKDOWN } from '../src/renderer/src/utils/welcome-document'
 
-describe('typora-extensions & source editor regressions', () => {
+describe('markdown-extensions & source editor regressions', () => {
   it('parses and serializes WELCOME_DOCUMENT_MARKDOWN without crashing or duplicate warnings', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
@@ -33,7 +33,7 @@ describe('typora-extensions & source editor regressions', () => {
       const extensions = [
         StarterKit.configure({ codeBlock: false, underline: false }),
         CodeBlockLowlight.configure({ lowlight }),
-        TyporaImage.configure({ allowBase64: true }),
+        MojianImage.configure({ allowBase64: true }),
         Placeholder.configure({ placeholder: '开始写作…' }),
         Table.configure({ resizable: true }),
         TableRow,
@@ -43,9 +43,9 @@ describe('typora-extensions & source editor regressions', () => {
         TaskItem.configure({ nested: true }),
         Typography,
         Highlight,
-        TyporaUnderline,
-        TyporaSubscript,
-        TyporaSuperscript,
+        MojianUnderline,
+        MojianSubscript,
+        MojianSuperscript,
         YamlFrontMatter,
         TableOfContents,
         FootnoteRef,

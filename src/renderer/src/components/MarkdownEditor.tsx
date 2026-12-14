@@ -67,12 +67,12 @@ import {
   FootnoteRef,
   GitHubAlerts,
   TableOfContents,
-  TyporaImage,
-  TyporaSubscript,
-  TyporaSuperscript,
-  TyporaUnderline,
+  MojianImage,
+  MojianSubscript,
+  MojianSuperscript,
+  MojianUnderline,
   YamlFrontMatter,
-} from '@renderer/extensions/typora-extensions'
+} from '@renderer/extensions/markdown-extensions'
 import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from '@renderer/utils/editor-preferences'
 import type { AiSelection, MarkdownMode } from '@shared/types'
 import { markdownForEditor, markdownFromEditor, moveOutlineSection, type OutlineMovePosition } from '@renderer/utils/markdown'
@@ -703,7 +703,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
           code.className = node.attrs.language ? `language-${node.attrs.language}` : ''
           code.setAttribute('spellcheck', 'false')
 
-          // Top-right hover-only actions (Typora clean style + Mojian code runner)
+          // Top-right hover-only actions (clean code block style + Mojian code runner)
           const toolbar = document.createElement('div')
           toolbar.className = 'code-block-toolbar'
           toolbar.setAttribute('contenteditable', 'false')
@@ -737,7 +737,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
           toolbar.append(runButton, copyButton)
 
-          // Bottom-right subtle language selector (authentic Typora code fence UX)
+          // Bottom-right subtle language selector (clean code fence UX)
           const langFooter = document.createElement('div')
           langFooter.className = 'code-lang-footer'
           langFooter.setAttribute('contenteditable', 'false')
@@ -860,7 +860,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       },
     }),
     Markdown,
-    TyporaImage.configure({ allowBase64: true }),
+    MojianImage.configure({ allowBase64: true }),
     Placeholder.configure({ placeholder: '开始写作…' }),
     Table.configure({ resizable: true }),
     TableRow,
@@ -870,9 +870,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     TaskItem.configure({ nested: true }),
     Typography,
     Highlight,
-    TyporaUnderline,
-    TyporaSubscript,
-    TyporaSuperscript,
+    MojianUnderline,
+    MojianSubscript,
+    MojianSuperscript,
     YamlFrontMatter,
     TableOfContents,
     FootnoteRef,
@@ -918,7 +918,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
           const image = target.closest('img')
           if (image instanceof HTMLImageElement) {
-            // Single click selects image & shows Typora quick resize bar; double-click or Ctrl+click opens lightbox
+            // Single click selects image & shows quick resize bar; double-click or Ctrl+click opens lightbox
             if (event.detail >= 2 || event.ctrlKey || event.metaKey) {
               event.preventDefault()
               setSelectedImageBar(null)
@@ -1483,7 +1483,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         setSlashState(null)
       }
 
-      // 3. Typora-style Table quick bar (positioned cleanly ABOVE the active table)
+      // 3. Table quick bar (positioned cleanly ABOVE the active table)
       if (editor.isActive('table')) {
         try {
           const domAt = editor.view.domAtPos(from)

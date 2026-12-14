@@ -6,13 +6,13 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
-    typoraUnderline: {
+    mojianUnderline: {
       toggleUnderline: () => ReturnType
     }
-    typoraSubscript: {
+    mojianSubscript: {
       toggleSubscript: () => ReturnType
     }
-    typoraSuperscript: {
+    mojianSuperscript: {
       toggleSuperscript: () => ReturnType
     }
     tableOfContents: {
@@ -24,7 +24,7 @@ declare module '@tiptap/core' {
   }
 }
 
-export const TyporaUnderline = Mark.create({
+export const MojianUnderline = Mark.create({
   name: 'underline',
 
   parseHTML() {
@@ -62,7 +62,7 @@ export const TyporaUnderline = Mark.create({
   },
 })
 
-export const TyporaSubscript = Mark.create({
+export const MojianSubscript = Mark.create({
   name: 'subscript',
 
   excludes: 'superscript',
@@ -120,7 +120,7 @@ export const TyporaSubscript = Mark.create({
   renderMarkdown: (node, helpers) => `~${helpers.renderChildren(node)}~`,
 })
 
-export const TyporaSuperscript = Mark.create({
+export const MojianSuperscript = Mark.create({
   name: 'superscript',
 
   excludes: 'subscript',
@@ -285,13 +285,13 @@ export const TableOfContents = Node.create({
   },
 
   renderHTML({ HTMLAttributes }) {
-    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'toc', class: 'typora-toc-block' }), '目录 (TOC)']
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'toc', class: 'mojian-toc-block' }), '目录 (TOC)']
   },
 
   addNodeView() {
     return ({ editor }) => {
       const dom = document.createElement('nav')
-      dom.className = 'typora-toc-block'
+      dom.className = 'mojian-toc-block'
       dom.setAttribute('data-type', 'toc')
       dom.setAttribute('contenteditable', 'false')
       dom.setAttribute('aria-label', '文档目录')
@@ -314,7 +314,7 @@ export const TableOfContents = Node.create({
         dom.replaceChildren()
         if (headings.length === 0) {
           const empty = document.createElement('div')
-          empty.className = 'typora-toc-empty'
+          empty.className = 'mojian-toc-empty'
           empty.textContent = '目录（添加标题后自动生成）'
           dom.append(empty)
           return
@@ -322,11 +322,11 @@ export const TableOfContents = Node.create({
 
         const minLevel = Math.min(...headings.map((h) => h.level))
         const list = document.createElement('div')
-        list.className = 'typora-toc-list'
+        list.className = 'mojian-toc-list'
         for (const item of headings) {
           const btn = document.createElement('button')
           btn.type = 'button'
-          btn.className = `typora-toc-item is-level-${item.level}`
+          btn.className = `mojian-toc-item is-level-${item.level}`
           btn.style.paddingLeft = `${Math.max(0, item.level - minLevel) * 16 + 6}px`
           btn.textContent = item.text
           btn.addEventListener('mousedown', (event) => event.preventDefault())
@@ -428,7 +428,7 @@ export const FootnoteRef = Node.create({
     const label = String(node.attrs.label ?? '1')
     return [
       'sup',
-      mergeAttributes(HTMLAttributes, { 'data-footnote-ref': label, class: 'typora-footnote-ref' }),
+      mergeAttributes(HTMLAttributes, { 'data-footnote-ref': label, class: 'mojian-footnote-ref' }),
       label,
     ]
   },
@@ -437,7 +437,7 @@ export const FootnoteRef = Node.create({
     return ({ node, editor }) => {
       const label = String(node.attrs.label ?? '1')
       const sup = document.createElement('sup')
-      sup.className = 'typora-footnote-ref'
+      sup.className = 'mojian-footnote-ref'
       sup.setAttribute('data-footnote-ref', label)
       sup.textContent = label
 
@@ -560,7 +560,7 @@ export const GitHubAlerts = Extension.create<{ enabled: boolean }>({
   },
 })
 
-export const TyporaImage = Image.extend({
+export const MojianImage = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),

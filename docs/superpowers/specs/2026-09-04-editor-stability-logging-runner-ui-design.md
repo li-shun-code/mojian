@@ -11,7 +11,7 @@
 2. **Python 中文乱码**：执行 Python 代码时输出中文乱码。
 3. **Windows 下 bash 执行策略**：Windows 上执行 bash 脚本应优先使用 Git Bash，缺失时用 PowerShell 兼容执行。
 4. **代码运行对话框**：点击代码块「运行」后弹出对话框，代码复制到对话框中编辑后执行，编辑不影响文档本体。
-5. **MD 编辑体验对齐 Typora**：输入即时渲染、渲染与编辑无缝融合、快捷操作体验、界面与主题质感（四项全选）。
+5. **MD 编辑体验优化**：输入即时渲染、渲染与编辑无缝融合、快捷操作体验、界面与主题质感（四项全选）。
 6. **UI 整体优化**：基于 ui-ux-pro 做界面打磨。
 
 已确认的决策：
@@ -162,14 +162,14 @@ Git Bash 优先，缺失时 PowerShell 兼容执行。
 
 ---
 
-## 第六部分：MD 编辑体验对齐 Typora + UI 优化
+## 第六部分：MD 编辑体验优化 + UI 优化
 
 ### 输入即时渲染 / 渲染-编辑融合（`markdown-input-rules.ts` + `MarkdownEditor.tsx`）
 
-现状核查：`markdown-input-rules.ts` 已覆盖标题（#~######）、无序/有序列表、引用、任务列表、代码块、行内加粗/斜体/删除线/高亮/行内代码。与 Typora 的差距主要在链接与图片的输入即转换。
+现状核查：`markdown-input-rules.ts` 已覆盖标题（#~######）、无序/有序列表、引用、任务列表、代码块、行内加粗/斜体/删除线/高亮/行内代码。目前主要差距在链接与图片的输入即转换。
 
 决策（默认低复杂度路线，避免过度工程）：
-- **链接**：保持快捷键/菜单 `Ctrl+K` 弹层输入（Typora 本就用快捷键为主）；不做 `[text](url)` 输入即转换（`@tiptap/markdown` 3.x input rule 对括号平衡语法支持有限，实现成本高收益低）
+- **链接**：保持快捷键/菜单 `Ctrl+K` 弹层输入（桌面编辑器本就以快捷键为主）；不做 `[text](url)` 输入即转换（`@tiptap/markdown` 3.x input rule 对括号平衡语法支持有限，实现成本高收益低）
 - **图片**：保持已支持的粘贴/拖拽插入（复用现有 `onDropImage`/`onSourceChange`）；不做输入即转换
 - **其余打磨**：`---` 分隔线输入、行尾回车退出列表等细节核对补齐
 - **WYSIWYG 质感**：标题/代码块/表格/引用的内联编辑态样式（斑马纹表格行、代码块焦点描边、图片选中态）——归入 UI 打磨
@@ -206,7 +206,7 @@ Git Bash 优先，缺失时 PowerShell 兼容执行。
 2. **P0 崩溃防御修复**（mermaid destroy、setContent try/catch、切换统一清理）
 3. **代码运行对话框**（新组件 → MarkdownEditor 重构 → App 接线 → 移除内嵌输出面板 + 样式清理）
 4. **Python 编码修复 + bash/PowerShell 策略**（runner-service 两处）
-5. **Typora 对齐 + ui-ux-pro UI 打磨**
+5. **编辑体验优化 + ui-ux-pro UI 打磨**
 
 ## 验证方式
 

@@ -338,9 +338,9 @@ const THEME_STYLES: Record<string, string> = {
 }
 
 const THEME_DETAILS: Record<string, { description: string; swatches: string[] }> = {
-  github: { description: 'Typora 经典 GitHub 风格', swatches: ['#ffffff', '#333333', '#4183c4'] },
+  github: { description: '经典 GitHub 风格', swatches: ['#ffffff', '#333333', '#4183c4'] },
   newsprint: { description: '暖纸色与报刊衬线排版', swatches: ['#f3f2ee', '#1f0909', '#065588'] },
-  night: { description: 'Typora 经典深色低光主题', swatches: ['#363b40', '#b8bfc6', '#6dc1e7'] },
+  night: { description: '经典深色低光主题', swatches: ['#363b40', '#b8bfc6', '#6dc1e7'] },
   pixyll: { description: '大标题与轻盈长文排版', swatches: ['#ffffff', '#333333', '#0076df'] },
   gothic: { description: '居中大写标题与清晰层次', swatches: ['#fcfcfc', '#444444', '#467b96'] },
   whitey: { description: '书页白与居中衬线标题', swatches: ['#ffffff', '#2e2e2e', '#3572b0'] },
