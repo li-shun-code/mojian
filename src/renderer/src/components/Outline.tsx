@@ -5,6 +5,7 @@ import type { OutlineItem, OutlineMovePosition } from '@renderer/utils/markdown'
 type OutlineProps = {
   items: OutlineItem[]
   activeLine: number
+  documentKey: string
   onSelect: (item: OutlineItem) => void
   onMove: (item: OutlineItem, target: OutlineItem, position: OutlineMovePosition) => void
 }
@@ -170,11 +171,12 @@ function OutlineNodeRow({
   )
 }
 
-function OutlineImpl({ items, activeLine, onSelect, onMove }: OutlineProps) {
+function OutlineImpl({ items, activeLine, documentKey, onSelect, onMove }: OutlineProps) {
   const tree = useMemo(() => buildTree(items), [items])
   const expandableIds = useMemo(() => collectExpandableIds(tree), [tree])
   const activeHeadingId = useMemo(() => findActiveHeadingId(items, activeLine), [items, activeLine])
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set<string>())
+  const [expandedByDocument, setExpandedByDocument] = useState<Map<string, Set<string>>>(() => new Map())
+  const expandedIds = expandedByDocument.get(documentKey) ?? new Set(expandableIds)
   const [dragging, setDragging] = useState<OutlineItem | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
 
@@ -182,27 +184,29 @@ function OutlineImpl({ items, activeLine, onSelect, onMove }: OutlineProps) {
     if (!activeHeadingId) return
     const ancestors = findAncestorIds(tree, activeHeadingId)
     if (!ancestors || ancestors.length === 0) return
-    setExpandedIds((prev) => {
-      if (ancestors.every((id) => prev.has(id))) return prev
-      const next = new Set(prev)
+    setExpandedByDocument((previous) => {
+      const current = previous.get(documentKey) ?? new Set(expandableIds)
+      if (ancestors.every((id) => current.has(id))) return previous
+      const next = new Set(current)
       for (const id of ancestors) next.add(id)
-      return next
+      return new Map(previous).set(documentKey, next)
     })
-  }, [activeHeadingId, tree])
+  }, [activeHeadingId, documentKey, expandableIds, tree])
 
   const allExpanded = expandableIds.length > 0 && expandableIds.every((id) => expandedIds.has(id))
 
   const toggle = (id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev)
+    setExpandedByDocument((previous) => {
+      const next = new Set(previous.get(documentKey) ?? expandableIds)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      return next
+      return new Map(previous).set(documentKey, next)
     })
   }
 
   const toggleAll = () => {
-    setExpandedIds(allExpanded ? new Set<string>() : new Set<string>(expandableIds))
+    setExpandedByDocument((previous) => new Map(previous).set(documentKey,
+      allExpanded ? new Set<string>() : new Set<string>(expandableIds)))
   }
 
   const resetDrag = () => {

@@ -97,9 +97,12 @@ export function App() {
     workspaceRoot: '',
     mode: 'wysiwyg',
   }])
+  const documentTabsRef = useRef(documentTabs)
+  documentTabsRef.current = documentTabs
   const [activeTabId, setActiveTabId] = useState(initialTabId)
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenu | null>(null)
   const documentWriteQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const openingDocumentsRef = useRef(new Map<string, Promise<void>>())
   const enqueueDocumentWrite = useCallback(<T,>(write: () => Promise<T>) => {
     const next = documentWriteQueueRef.current.then(write, write)
     documentWriteQueueRef.current = next.then(() => undefined, () => undefined)
@@ -546,7 +549,7 @@ export function App() {
     try {
       const resolvedPath = filePath
       const normalizedPath = normalizeDocumentPath(resolvedPath)
-      const existingTab = documentTabs.find((tab) => tab.path && normalizeDocumentPath(tab.path) === normalizedPath)
+      const existingTab = documentTabsRef.current.find((tab) => tab.path && normalizeDocumentPath(tab.path) === normalizedPath)
       if (existingTab) {
         if (existingTab.id !== activeTabId) {
           await activateDocumentTab(existingTab.id)
@@ -560,54 +563,70 @@ export function App() {
         return
       }
 
-      await persistActiveTab()
-      setRunnerDialog(null)
-      void window.desktop.logToFile?.('info', '打开文档标签', { filePath: resolvedPath }).catch(() => undefined)
-      const content = contentOverride ?? (await window.desktop.readMarkdown(resolvedPath))
-      const snapshot = await window.desktop.readRecovery(resolvedPath)
+      const openingDocument = openingDocumentsRef.current.get(normalizedPath)
+      if (openingDocument) {
+        await openingDocument
+        return
+      }
 
-      // 规范化比对，避免因纯空格或换行符格式化引发误恢复
-      const normalizeText = (text: string) => text.replace(/\r\n/g, '\n').trim()
-      if (snapshot && normalizeText(snapshot.markdown) !== normalizeText(content)) {
-        setRecoveryBanner({ path: resolvedPath, snapshot })
-      } else {
-        setRecoveryBanner(null)
-        if (snapshot) {
-          void window.desktop.clearRecovery(resolvedPath)
+      const openingTask = (async () => {
+        await persistActiveTab()
+        setRunnerDialog(null)
+        void window.desktop.logToFile?.('info', '打开文档标签', { filePath: resolvedPath }).catch(() => undefined)
+        const content = contentOverride ?? (await window.desktop.readMarkdown(resolvedPath))
+        const snapshot = await window.desktop.readRecovery(resolvedPath)
+
+        // 规范化比对，避免因纯空格或换行符格式化引发误恢复
+        const normalizeText = (text: string) => text.replace(/\r\n/g, '\n').trim()
+        if (snapshot && normalizeText(snapshot.markdown) !== normalizeText(content)) {
+          setRecoveryBanner({ path: resolvedPath, snapshot })
+        } else {
+          setRecoveryBanner(null)
+          if (snapshot) {
+            void window.desktop.clearRecovery(resolvedPath)
+          }
+        }
+        setExternalChangeBanner(null)
+
+        const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() : ''
+        const nextRoot = !workspaceRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)
+          ? resolvedPath.replace(/[\\/][^\\/]+$/, '')
+          : workspaceRoot
+        const nextTab: DocumentTab = {
+          id: crypto.randomUUID(),
+          path: resolvedPath,
+          markdown: content,
+          savedMarkdown: content,
+          workspaceRoot: nextRoot,
+          mode: 'wysiwyg',
+        }
+        const replaceWelcome = documentTabs.length === 1 &&
+          !documentTabs[0].path &&
+          documentTabs[0].markdown === WELCOME_DOCUMENT_MARKDOWN
+        setDocumentTabs((current) => replaceWelcome ? [nextTab] : [...current, nextTab])
+        setActiveTabId(nextTab.id)
+        setActivePath(resolvedPath)
+        setWorkspaceRoot(nextRoot)
+        if (nextRoot !== workspaceRoot) void refreshTree(nextRoot)
+        setMarkdown(content)
+        setSavedMarkdown(content)
+        setMode('wysiwyg')
+        setCursor({ line: 1, column: 1 })
+        setAutoSaveStatus('saved')
+        rememberRecent(resolvedPath)
+        void window.desktop.logToFile?.('info', '切换文档完成', {
+          filePath: resolvedPath,
+          contentChars: content.length,
+        }).catch(() => undefined)
+      })()
+      openingDocumentsRef.current.set(normalizedPath, openingTask)
+      try {
+        await openingTask
+      } finally {
+        if (openingDocumentsRef.current.get(normalizedPath) === openingTask) {
+          openingDocumentsRef.current.delete(normalizedPath)
         }
       }
-      setExternalChangeBanner(null)
-
-      const normalizedRoot = workspaceRoot ? workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() : ''
-      const nextRoot = !workspaceRoot || !normalizedPath.startsWith(`${normalizedRoot}/`)
-        ? resolvedPath.replace(/[\\/][^\\/]+$/, '')
-        : workspaceRoot
-      const nextTab: DocumentTab = {
-        id: crypto.randomUUID(),
-        path: resolvedPath,
-        markdown: content,
-        savedMarkdown: content,
-        workspaceRoot: nextRoot,
-        mode: 'wysiwyg',
-      }
-      const replaceWelcome = documentTabs.length === 1 &&
-        !documentTabs[0].path &&
-        documentTabs[0].markdown === WELCOME_DOCUMENT_MARKDOWN
-      setDocumentTabs((current) => replaceWelcome ? [nextTab] : [...current, nextTab])
-      setActiveTabId(nextTab.id)
-      setActivePath(resolvedPath)
-      setWorkspaceRoot(nextRoot)
-      if (nextRoot !== workspaceRoot) void refreshTree(nextRoot)
-      setMarkdown(content)
-      setSavedMarkdown(content)
-      setMode('wysiwyg')
-      setCursor({ line: 1, column: 1 })
-      setAutoSaveStatus('saved')
-      rememberRecent(resolvedPath)
-      void window.desktop.logToFile?.('info', '切换文档完成', {
-        filePath: resolvedPath,
-        contentChars: content.length,
-      }).catch(() => undefined)
     } catch (error) {
       showNotice(error instanceof Error ? error.message : '打开文档失败')
       void window.desktop.logToFile?.('error', '切换文档失败', {
@@ -1434,6 +1453,13 @@ export function App() {
   }, [sidebarWidth])
 
   useEffect(() => {
+    const onModeToggle = (event: KeyboardEvent) => {
+      if ((!event.ctrlKey && !event.metaKey) || event.shiftKey || event.key.toLowerCase() !== '/') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      toggleMode()
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       const key = event.key.toLowerCase()
@@ -1461,7 +1487,6 @@ export function App() {
       if (key === 'f' && !event.shiftKey) { event.preventDefault(); openSearch(false); return }
       if (key === 'h' && !event.shiftKey) { event.preventDefault(); openSearch(true); return }
       if (key === 'f' && event.shiftKey) { event.preventDefault(); openWorkspaceSearch(); return }
-      if (key === '/' && !event.shiftKey) { event.preventDefault(); toggleMode(); return }
       if (key === 'l' && event.shiftKey) { event.preventDefault(); toggleSidebar(); return }
       if (key === 'p' && event.shiftKey) { event.preventDefault(); setQuickOpenQuery(''); setQuickOpenOpen(true); return }
       if (key === 'p' && !event.shiftKey) { event.preventDefault(); void window.desktop.print(); return }
@@ -1509,8 +1534,12 @@ export function App() {
       if (event.shiftKey && event.code === 'Backquote') { event.preventDefault(); editorRef.current?.toggleInlineCode() }
     }
 
+    window.addEventListener('keydown', onModeToggle, true)
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onModeToggle, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
@@ -1686,7 +1715,7 @@ export function App() {
                   ) : null}
                 </div>
               ) : sidebarTab === 'outline' ? (
-                <Outline items={outline} activeLine={cursor.line} onSelect={handleOutlineSelect} onMove={handleOutlineMove} />
+                <Outline items={outline} activeLine={cursor.line} documentKey={activeTabId} onSelect={handleOutlineSelect} onMove={handleOutlineMove} />
               ) : sidebarTab === 'assets' ? (
                 <WorkspaceAssets
                   workspaceRoot={workspaceRoot}

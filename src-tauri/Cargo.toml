@@ -1,6 +1,6 @@
 [package]
 name = "mojian"
-version = "0.12.2"
+version = "0.12.3"
 description = "Mojian: an AI-assisted Markdown writing studio."
 authors = ["Mojian"]
 edition = "2021"
