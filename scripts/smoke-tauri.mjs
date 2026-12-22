@@ -1,5 +1,5 @@
 /* global document, fetch, setTimeout, window */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import console from 'node:console'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -73,12 +73,30 @@ async function connectPage(port) {
   return { browser, page }
 }
 
+function startBinary(documentPath) {
+  const binaryName = process.platform === 'win32' ? 'mojian.exe' : 'mojian'
+  const binaryPath = path.resolve('src-tauri', 'target', 'debug', binaryName)
+  const child = spawn(binaryPath, [documentPath], {
+    env: {
+      ...process.env,
+      WEBVIEW2_USER_DATA_FOLDER: userDataDir,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let logs = ''
+  child.stdout?.on('data', (data) => { logs += data.toString() })
+  child.stderr?.on('data', (data) => { logs += data.toString() })
+  const exitPromise = new Promise((resolve) => child.on('exit', (code) => resolve(code)))
+  return { child, exitPromise, getLogs: () => logs }
+}
+
 async function waitForExit(app) {
   const code = await Promise.race([
     app.exitPromise,
     new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 8_000)),
   ])
   if (code === 'TIMEOUT') throw new Error('Tauri process did not exit within 8s after window close')
+  return code
 }
 
 async function closeWindow(page, browser, app) {
@@ -102,6 +120,8 @@ async function closeWindow(page, browser, app) {
 
 let firstApp
 let firstBrowser
+let duplicateApp
+let forwardedApp
 let secondApp
 let secondBrowser
 try {
@@ -111,6 +131,24 @@ try {
   firstBrowser = first.browser
   await first.page.locator('.tiptap-editor h1').waitFor({ state: 'visible', timeout: 15_000 })
   await first.page.waitForFunction(() => document.querySelector('.tiptap-editor h1')?.textContent === 'First launch')
+
+  // Opening the same file again must exit the second process and keep a single tab.
+  duplicateApp = startBinary(firstDocument)
+  const duplicateExitCode = await waitForExit(duplicateApp)
+  if (duplicateExitCode !== 0) throw new Error(`Duplicate-instance launch exited with ${duplicateExitCode}`)
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const duplicateTabCount = await first.page.locator('.document-tab').count()
+  if (duplicateTabCount !== 1) throw new Error(`Expected 1 tab after reopening same file, got ${duplicateTabCount}`)
+  if (firstApp.child.exitCode !== null) throw new Error('Primary instance exited after duplicate-instance launch')
+
+  // Opening a different file while running must forward to the existing window as a second tab.
+  forwardedApp = startBinary(secondDocument)
+  const forwardedExitCode = await waitForExit(forwardedApp)
+  if (forwardedExitCode !== 0) throw new Error(`Forwarded-instance launch exited with ${forwardedExitCode}`)
+  await first.page.waitForFunction(() => document.querySelector('.tiptap-editor h1')?.textContent === 'Second launch', null, { timeout: 10_000 })
+  const forwardedTabCount = await first.page.locator('.document-tab').count()
+  if (forwardedTabCount !== 2) throw new Error(`Expected 2 tabs after opening second file, got ${forwardedTabCount}`)
+
   await closeWindow(first.page, first.browser, firstApp)
   firstBrowser = null
 
@@ -142,17 +180,29 @@ try {
   secondBrowser = null
 
   if (errors.length > 0) throw new Error(`Runtime console/page errors:\n${errors.join('\n')}`)
-  console.log('smoke:tauri ok (startup-file precedence, source-mode scroll, clean window close, 0 console errors)')
+  console.log('smoke:tauri ok (single-instance dedup/forward, startup-file precedence, source-mode scroll, clean window close, 0 console errors)')
 } catch (error) {
   console.error('smoke:tauri failed:', error)
   console.error(firstApp?.getLogs().slice(-2000) ?? '')
+  console.error(duplicateApp?.getLogs().slice(-2000) ?? '')
+  console.error(forwardedApp?.getLogs().slice(-2000) ?? '')
   console.error(secondApp?.getLogs().slice(-2000) ?? '')
   process.exitCode = 1
 } finally {
   if (firstBrowser) await firstBrowser.close().catch(() => {})
   if (secondBrowser) await secondBrowser.close().catch(() => {})
-  for (const app of [firstApp, secondApp]) {
-    if (app && app.child.exitCode === null) app.child.kill()
+  for (const app of [firstApp, duplicateApp, forwardedApp, secondApp]) {
+    if (app && app.child.exitCode === null) {
+      if (process.platform === 'win32' && app.child.pid) {
+        try {
+          execFileSync('taskkill', ['/PID', String(app.child.pid), '/T', '/F'], { stdio: 'ignore' })
+        } catch {
+          app.child.kill()
+        }
+      } else {
+        app.child.kill()
+      }
+    }
   }
   await new Promise((resolve) => setTimeout(resolve, 500))
 

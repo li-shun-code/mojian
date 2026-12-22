@@ -15,6 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(desktop)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -199,8 +201,10 @@ fn watch_document_path(
 }
 
 #[tauri::command]
-fn list_workspace(root: String) -> Vec<FileNode> {
-    workspace::list_workspace_tree(Path::new(&root))
+async fn list_workspace(root: String) -> Vec<FileNode> {
+    tauri::async_runtime::spawn_blocking(move || workspace::list_workspace_tree(Path::new(&root)))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -553,12 +557,52 @@ fn log_to_file(level: String, message: String, meta: Option<Value>) {
     storage::append_log(&level, &message, meta);
 }
 
+#[cfg(desktop)]
+fn open_document_from_launch(app: &AppHandle, path: PathBuf) {
+    if let Some(startup_state) = app.try_state::<StartupDocumentState>() {
+        if let Ok(mut slot) = startup_state.path.lock() {
+            *slot = Some(path.clone());
+        }
+    }
+    let Ok(content) = fs::read_to_string(&path) else {
+        return;
+    };
+    if let Some(watcher) = app.try_state::<FileWatcherState>() {
+        watcher.watch(app.clone(), &path);
+    }
+    let _ = app.emit(
+        "document-opened",
+        OpenedDocument {
+            path: path.to_string_lossy().to_string(),
+            content,
+        },
+    );
+}
+
+#[cfg(desktop)]
+fn handle_second_instance(app: &AppHandle, args: Vec<String>, cwd: String) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    let cwd_opt = (!cwd.is_empty()).then_some(cwd.as_str());
+    if let Some(path) = workspace::find_markdown_arg(&args, cwd_opt) {
+        open_document_from_launch(app, path);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let updater_state = UpdaterState::default();
     let startup_document = StartupDocumentState::default();
     let startup_document_for_setup = startup_document.clone();
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(handle_second_instance));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(FileWatcherState::default())
         .manage(RunnerCancelRegistry::default())
@@ -581,10 +625,11 @@ pub fn run() {
             });
 
             // 记录启动参数里的 Markdown 文件，等渲染端就绪后主动取走
-            if let Some(arg) = std::env::args().skip(1).find(|a| {
-                !a.starts_with('-') && workspace::is_markdown_path(Path::new(a))
-            }) {
-                let path = std::path::PathBuf::from(&arg);
+            let args: Vec<String> = std::env::args().collect();
+            let cwd = std::env::current_dir()
+                .ok()
+                .map(|dir| dir.to_string_lossy().into_owned());
+            if let Some(path) = workspace::find_markdown_arg(&args, cwd.as_deref()) {
                 if let Ok(mut slot) = startup_document.path.lock() {
                     *slot = Some(path);
                 }

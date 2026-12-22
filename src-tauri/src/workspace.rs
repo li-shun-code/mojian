@@ -235,6 +235,25 @@ pub fn resolve_relative_path(base_dir: &str, target: &str) -> Option<String> {
     Some(raw)
 }
 
+pub fn find_markdown_arg(args: &[String], cwd: Option<&str>) -> Option<PathBuf> {
+    let raw = args
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-') && is_markdown_path(Path::new(arg)))?;
+    let base = cwd.filter(|dir| !dir.is_empty()).unwrap_or(".");
+    if let Some(resolved) = resolve_relative_path(base, raw) {
+        return Some(PathBuf::from(resolved));
+    }
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        Some(path)
+    } else if let Some(dir) = cwd.filter(|dir| !dir.is_empty()) {
+        Some(Path::new(dir).join(path))
+    } else {
+        Some(path)
+    }
+}
+
 pub fn copy_asset_to_workspace(source_path: &str, workspace_root: &str) -> Result<String, String> {
     let source = Path::new(source_path);
     let assets_dir = Path::new(workspace_root).join("assets");
@@ -328,6 +347,49 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["assets/cover.png", "assets/nested/diagram.svg"]
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn find_markdown_arg_skips_flags_and_canonicalizes_relative_paths() {
+        let root = std::env::temp_dir().join(format!("mojian-cli-arg-{}", std::process::id()));
+        let nested = root.join("notes");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("same.md");
+        fs::write(&file, "# Same").unwrap();
+
+        let root_str = root.to_string_lossy().to_string();
+        let from_relative = find_markdown_arg(
+            &[
+                "mojian".to_string(),
+                "--remote-debugging-port=9223".to_string(),
+                "readme.txt".to_string(),
+                "notes/../notes/same.md".to_string(),
+            ],
+            Some(&root_str),
+        )
+        .unwrap();
+        let from_absolute = find_markdown_arg(
+            &[
+                "mojian".to_string(),
+                file.to_string_lossy().to_string(),
+            ],
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(from_relative, from_absolute);
+        assert!(!from_relative.to_string_lossy().starts_with(r"\\?\"));
+        assert!(find_markdown_arg(&["mojian".to_string(), "--flag".to_string()], Some(&root_str)).is_none());
+
+        let missing = find_markdown_arg(
+            &["mojian".to_string(), "missing.md".to_string()],
+            Some(&root_str),
+        )
+        .unwrap();
+        assert_eq!(missing, root.join("missing.md"));
+
         let _ = fs::remove_dir_all(root);
     }
 }
