@@ -1752,14 +1752,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   min-height: 38px;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
   color: var(--muted);
   background: var(--surface-soft);
   font-size: 12px;
 }
-.mermaid-label { font-weight: 600; letter-spacing: 0.02em; color: var(--text); }
-.mermaid-actions { display: flex; align-items: center; gap: 6px; }
+.mermaid-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+.mermaid-actions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
 
 .mermaid-tool-button, .mermaid-edit-button {
   padding: 3px 8px;

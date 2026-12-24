@@ -1,6 +1,7 @@
 import { Extension, Mark, Node, InputRule, markInputRule, mergeAttributes } from '@tiptap/core'
 import Image from '@tiptap/extension-image'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { ReplaceAroundStep } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 
@@ -576,5 +577,103 @@ export const MojianImage = Image.extend({
         },
       },
     }
+  },
+})
+
+const orderedListSplitFixKey = new PluginKey('orderedListSplitFix')
+
+/**
+ * 退出或提升有序列表中间项时，ProseMirror 默认会把原列表的 start 属性原样复制到后半段列表，
+ * 导致后续编号被重置为 1（或原起始值）。此插件仅在单个 orderedList 被 ReplaceAroundStep
+ * 拆分时修正后半段列表的 start 属性，不影响彼此独立的列表。
+ */
+export const OrderedListSplitFix = Extension.create({
+  name: 'orderedListSplitFix',
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: orderedListSplitFixKey,
+        appendTransaction(transactions, _oldState, newState) {
+          let tr: typeof newState.tr | null = null
+
+          for (const transaction of transactions) {
+            if (!transaction.docChanged) continue
+
+            for (let stepIndex = 0; stepIndex < transaction.steps.length; stepIndex += 1) {
+              const step = transaction.steps[stepIndex]
+              if (!(step instanceof ReplaceAroundStep)) continue
+
+              const docBefore = transaction.docs[stepIndex]
+              const docAfter = transaction.docs[stepIndex + 1] ?? newState.doc
+              if (!docBefore || !docAfter) continue
+
+              let hasOrderedListWrapper = false
+              for (let idx = 0; idx < step.slice.content.childCount; idx += 1) {
+                if (step.slice.content.child(idx).type.name === 'orderedList') {
+                  hasOrderedListWrapper = true
+                  break
+                }
+              }
+              if (!hasOrderedListWrapper) continue
+
+              const $gap = docBefore.resolve(step.gapFrom)
+              let listDepth = -1
+              for (let depth = $gap.depth; depth >= 1; depth -= 1) {
+                if ($gap.node(depth).type.name === 'orderedList') {
+                  listDepth = depth
+                  break
+                }
+              }
+              if (listDepth < 1) continue
+
+              // 若被提升区间已到达原列表末尾，则不存在被拆出的后半段列表
+              if (step.to >= $gap.end(listDepth)) continue
+
+              const originalList = $gap.node(listDepth)
+              const originalStart = Number(originalList.attrs.start ?? 1)
+              const originalType = originalList.attrs.type ?? null
+              const listBeforePos = $gap.before(listDepth)
+
+              const leadingNode = docAfter.nodeAt(listBeforePos)
+              if (!leadingNode || leadingNode.type.name !== 'orderedList' || leadingNode.childCount === 0) continue
+
+              const trailingInnerPos = step.getMap().map(step.to, 1)
+              if (trailingInnerPos < 0 || trailingInnerPos > docAfter.content.size) continue
+              const $trail = docAfter.resolve(trailingInnerPos)
+              if ($trail.depth < listDepth) continue
+              const trailingNodeBeforeMap = $trail.node(listDepth)
+              if (trailingNodeBeforeMap.type.name !== 'orderedList') continue
+              const trailingPosBeforeMap = $trail.before(listDepth)
+              if (trailingPosBeforeMap <= listBeforePos + leadingNode.nodeSize) continue
+
+              let trailingPos = trailingPosBeforeMap
+              for (let i = stepIndex + 1; i < transaction.steps.length; i += 1) {
+                trailingPos = transaction.steps[i].getMap().map(trailingPos, -1)
+              }
+
+              const nextStart = originalStart + leadingNode.childCount
+              if (nextStart === originalStart) continue
+
+              tr ??= newState.tr
+              const currentTrailing = tr.doc.nodeAt(trailingPos)
+              if (
+                currentTrailing?.type.name === 'orderedList' &&
+                currentTrailing.childCount > 0 &&
+                Number(currentTrailing.attrs.start ?? 1) === originalStart &&
+                (currentTrailing.attrs.type ?? null) === originalType
+              ) {
+                tr.setNodeMarkup(trailingPos, undefined, {
+                  ...currentTrailing.attrs,
+                  start: nextStart,
+                })
+              }
+            }
+          }
+
+          return tr
+        },
+      }),
+    ]
   },
 })

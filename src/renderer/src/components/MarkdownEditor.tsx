@@ -24,6 +24,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Fragment } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import { TableMap } from '@tiptap/pm/tables'
+import { extractMermaidMetadata } from '@renderer/utils/diagram-export'
 import { looksLikeMarkdown, sanitizePastedContent, shouldAutoLinkTarget } from '@renderer/utils/paste-sanitize'
 import {
   AlignCenter,
@@ -66,6 +67,7 @@ import { SourceCodeEditor, type SourceEditorHandle } from './SourceCodeEditor'
 import {
   FootnoteRef,
   GitHubAlerts,
+  OrderedListSplitFix,
   TableOfContents,
   MojianImage,
   MojianSubscript,
@@ -230,7 +232,7 @@ export type EditorCommands = {
 
 export type EditorPreview =
   | { kind: 'image'; src: string; alt: string }
-  | { kind: 'svg'; markup: string; title: string; width?: number; height?: number }
+  | { kind: 'svg'; markup: string; title: string; diagramType?: string; width?: number; height?: number }
 
 type MarkdownEditorProps = {
   markdown: string
@@ -465,12 +467,14 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
   let sourceVisible = false
   let renderVersion = 0
   let renderedNode = node
+  let currentMeta = extractMermaidMetadata(node.textContent)
 
   dom.className = 'mermaid-block'
   dom.setAttribute('data-diagram', 'mermaid')
   toolbar.className = 'mermaid-toolbar'
   label.className = 'mermaid-label'
-  label.textContent = 'Mermaid'
+  label.textContent = currentMeta.title
+  label.title = currentMeta.title
   actionGroup.className = 'mermaid-actions'
 
   viewButton.type = 'button'
@@ -485,7 +489,14 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
     const svg = preview.querySelector('svg')
     if (svg instanceof SVGElement && onOpenPreview) {
       const { markup, width, height } = prepareSvgForPreview(svg)
-      onOpenPreview({ kind: 'svg', markup, title: '流程图', width, height })
+      onOpenPreview({
+        kind: 'svg',
+        markup,
+        title: currentMeta.title,
+        diagramType: currentMeta.typeLabel,
+        width,
+        height,
+      })
     }
   })
 
@@ -519,6 +530,10 @@ function createMermaidNodeView(node: ProseMirrorNode, onOpenPreview?: (preview: 
   const renderPreview = (currentNode: ProseMirrorNode) => {
     const definition = currentNode.textContent.trim()
     const currentVersion = ++renderVersion
+    currentMeta = extractMermaidMetadata(definition)
+    label.textContent = currentMeta.title
+    label.title = currentMeta.title
+    preview.setAttribute('aria-label', currentMeta.title)
     source.className = 'mermaid-source language-mermaid'
 
     if (!definition) {
@@ -877,6 +892,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     TableOfContents,
     FootnoteRef,
     GitHubAlerts.configure({ enabled: true }),
+    OrderedListSplitFix,
     Mathematics.configure({
       katexOptions: {
         throwOnError: false,

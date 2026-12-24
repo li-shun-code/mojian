@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   downloadDiagram,
   downloadImage,
+  extractMermaidMetadata,
   extractSvgDimensions,
   svgToHighResImage,
   triggerDownload,
@@ -123,5 +124,60 @@ describe('welcome document', () => {
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('Word (.docx)')
     expect(WELCOME_DOCUMENT_MARKDOWN).not.toContain('AI 智能创作')
     expect(WELCOME_DOCUMENT_MARKDOWN).toContain('快捷键')
+  })
+})
+
+describe('extractMermaidMetadata', () => {
+  it('falls back to Chinese diagram type name when no explicit title exists', () => {
+    expect(extractMermaidMetadata('flowchart LR\n  A --> B')).toEqual({
+      title: '流程图',
+      typeLabel: '流程图',
+    })
+    expect(extractMermaidMetadata('%%{init: {"theme":"neutral"}}%%\nsequenceDiagram\n  A->>B: hi')).toEqual({
+      title: '时序图',
+      typeLabel: '时序图',
+    })
+    expect(extractMermaidMetadata('erDiagram\n  USER ||--o{ ORDER : places')).toEqual({
+      title: 'ER 图',
+      typeLabel: 'ER 图',
+    })
+  })
+
+  it('prefers YAML frontmatter title, then comment title, accTitle, and diagram title directives', () => {
+    expect(extractMermaidMetadata('---\ntitle: "虚拟机操作链路"\n---\nflowchart LR\n  A --> B')).toEqual({
+      title: '虚拟机操作链路',
+      typeLabel: '流程图',
+    })
+    expect(extractMermaidMetadata('%% title: 异步消息分发\nflowchart LR\n  A --> B')).toEqual({
+      title: '异步消息分发',
+      typeLabel: '流程图',
+    })
+    expect(extractMermaidMetadata('flowchart LR\n  accTitle: 无障碍标题\n  A --> B')).toEqual({
+      title: '无障碍标题',
+      typeLabel: '流程图',
+    })
+    expect(extractMermaidMetadata('pie showData title 文档类型分布\n  "笔记" : 45')).toEqual({
+      title: '文档类型分布',
+      typeLabel: '饼图',
+    })
+    expect(extractMermaidMetadata('sequenceDiagram\n  title 登录流程\n  A->>B: ok')).toEqual({
+      title: '登录流程',
+      typeLabel: '时序图',
+    })
+    expect(extractMermaidMetadata('xychart-beta\n  title "月度营收"\n  x-axis [1, 2]')).toEqual({
+      title: '月度营收',
+      typeLabel: '图表',
+    })
+  })
+
+  it('does not treat commented titles or flowchart node ids named title as explicit titles', () => {
+    expect(extractMermaidMetadata('flowchart LR\n  title --> B')).toEqual({
+      title: '流程图',
+      typeLabel: '流程图',
+    })
+    expect(extractMermaidMetadata('sequenceDiagram\n  %% accTitle: 被注释的标题\n  A->>B: hi')).toEqual({
+      title: '时序图',
+      typeLabel: '时序图',
+    })
   })
 })

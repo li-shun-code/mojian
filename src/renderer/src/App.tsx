@@ -2094,7 +2094,7 @@ export function App() {
             <div className="preview-dialog-header">
               <div className="preview-header-left">
                 <span className="preview-title">{preview.kind === 'svg' ? preview.title : preview.alt}</span>
-                <span className="preview-type-badge">{preview.kind === 'svg' ? 'Mermaid 流程图' : '图片'}</span>
+                <span className="preview-type-badge">{preview.kind === 'svg' ? (preview.diagramType ?? '流程图') : '图片'}</span>
               </div>
               <div className="preview-actions">
                 <span className="preview-zoom-label" aria-live="polite">{Math.round(previewZoom * 100)}% · Ctrl + 滚轮缩放 / 拖拽平移</span>

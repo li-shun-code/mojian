@@ -4,6 +4,88 @@
 
 export type ExportFormat = 'png' | 'svg' | 'jpeg'
 
+export type MermaidDiagramMetadata = {
+  title: string
+  typeLabel: string
+}
+
+const MERMAID_TYPE_LABELS: ReadonlyArray<[RegExp, string]> = [
+  [/^(?:flowchart|graph)\b/i, '流程图'],
+  [/^sequenceDiagram\b/i, '时序图'],
+  [/^zenuml\b/i, '时序图'],
+  [/^classDiagram\b/i, '类图'],
+  [/^stateDiagram(?:-v2)?\b/i, '状态图'],
+  [/^erDiagram\b/i, 'ER 图'],
+  [/^gantt\b/i, '甘特图'],
+  [/^pie\b/i, '饼图'],
+  [/^journey\b/i, '用户旅程图'],
+  [/^gitGraph\b/i, 'Git 分支图'],
+  [/^mindmap\b/i, '思维导图'],
+  [/^timeline\b/i, '时间轴'],
+  [/^quadrantChart\b/i, '象限图'],
+  [/^xychart(?:-beta)?\b/i, '图表'],
+  [/^sankey(?:-beta)?\b/i, '桑基图'],
+  [/^requirementDiagram\b/i, '需求图'],
+  [/^C4(?:Context|Container|Component|Dynamic|Deployment)\b/i, 'C4 架构图'],
+  [/^block(?:-beta)?\b/i, '框图'],
+  [/^architecture(?:-beta)?\b/i, '架构图'],
+  [/^kanban\b/i, '看板'],
+  [/^packet(?:-beta)?\b/i, '数据包图'],
+  [/^radar(?:-beta)?\b/i, '雷达图'],
+]
+
+function unquoteTitle(raw: string): string {
+  const trimmed = raw.trim()
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim()
+  }
+  return trimmed
+}
+
+/**
+ * 从 Mermaid 源码中提取显示标题与图表类型中文名。
+ * 标题优先级：YAML frontmatter `title:` → `%% title:` 注释 → `accTitle:` → 图表 `title` 指令 → 类型中文名。
+ */
+export function extractMermaidMetadata(definition: string): MermaidDiagramMetadata {
+  const trimmed = definition.trim()
+  const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(trimmed)
+  const frontmatter = frontmatterMatch?.[1] ?? ''
+  const body = frontmatterMatch ? trimmed.slice(frontmatterMatch[0].length) : trimmed
+
+  const withoutDirectives = body.replace(/%%\{[\s\S]*?\}%%/g, '')
+  const uncommentedBody = withoutDirectives
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*%%/.test(line))
+    .join('\n')
+  const firstLine = uncommentedBody
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? ''
+
+  const matchedType = MERMAID_TYPE_LABELS.find(([pattern]) => pattern.test(firstLine))
+  const typeLabel = matchedType?.[1] ?? '流程图'
+  const isFlowchart = /^(?:flowchart|graph)\b/i.test(firstLine)
+  const isPie = /^pie\b/i.test(firstLine)
+
+  const frontmatterTitle = /^title\s*:\s*(.+?)\s*$/m.exec(frontmatter)?.[1]
+  const commentTitle = /^\s*%%\s*title\s*[:：]\s*(.+?)\s*$/im.exec(withoutDirectives)?.[1]
+  const accTitle = /^\s*accTitle\s*:\s*(.+?)\s*$/im.exec(uncommentedBody)?.[1]
+  const pieInlineTitle = isPie ? /^\s*pie(?:\s+showData)?\s+title\s+(.+?)\s*$/im.exec(uncommentedBody)?.[1] : undefined
+  const directiveTitle = !isFlowchart ? /^\s*title\s+(.+?)\s*$/m.exec(uncommentedBody)?.[1] : undefined
+
+  const explicitTitle = [frontmatterTitle, commentTitle, accTitle, pieInlineTitle, directiveTitle]
+    .map((candidate) => (candidate ? unquoteTitle(candidate) : ''))
+    .find(Boolean)
+
+  return {
+    title: explicitTitle || typeLabel,
+    typeLabel,
+  }
+}
+
 /**
  * 将 SVG 源码解析并提取其真实宽度和高度（支持 Node 与浏览器环境）
  */
