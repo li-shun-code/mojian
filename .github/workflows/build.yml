@@ -9,6 +9,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: write
 
@@ -19,11 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            platform: win
-          - os: macos-latest
-            platform: mac
+        # Avoid competing for free macOS runner slots when pushing main and a v* tag together.
+        # Full Windows + macOS builds still run on tags, pull requests, and manual dispatches.
+        include: ${{ fromJSON((github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v')) && '[{"os":"windows-latest","platform":"win"}]' || '[{"os":"windows-latest","platform":"win"},{"os":"macos-latest","platform":"mac"}]') }}
 
     steps:
       - name: Checkout repository
