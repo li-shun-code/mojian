@@ -12,11 +12,19 @@ const runId = Date.now()
 const userDataDir = path.join(os.tmpdir(), `mojian-smoke-wv2-${runId}`)
 const firstDocument = path.join(os.tmpdir(), `mojian-smoke-first-${runId}.md`)
 const secondDocument = path.join(os.tmpdir(), `mojian-smoke-second-${runId}.md`)
+const assetTestDir = path.join(os.tmpdir(), `mojian-smoke-assets-${runId}`)
+const assetSubDir = path.join(assetTestDir, 'flows')
+const assetSvgDir = path.join(assetSubDir, 'assets')
+const assetDocument = path.join(assetSubDir, '视频生成与取消.md')
+const assetSvgPath = path.join(assetSvgDir, '视频生成与取消.svg')
 const errors = []
 
 fs.mkdirSync(userDataDir, { recursive: true })
+fs.mkdirSync(assetSvgDir, { recursive: true })
 fs.writeFileSync(firstDocument, '# First launch\n\nFirst startup document.', 'utf8')
 fs.writeFileSync(secondDocument, '# Second launch\n\nSecond startup document.', 'utf8')
+fs.writeFileSync(assetSvgPath, '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#2563eb"/></svg>', 'utf8')
+fs.writeFileSync(assetDocument, '# 本地 SVG\n\n![视频生成与取消](assets/视频生成与取消.svg)', 'utf8')
 
 function startTauri(documentPath, port) {
   const isWin = process.platform === 'win32'
@@ -149,6 +157,29 @@ try {
   const forwardedTabCount = await first.page.locator('.document-tab').count()
   if (forwardedTabCount !== 2) throw new Error(`Expected 2 tabs after opening second file, got ${forwardedTabCount}`)
 
+  // Verify a relative local SVG with a Chinese filename loads via Tauri asset protocol.
+  await first.page.evaluate(async (docPath) => {
+    await window.__TAURI_INTERNALS__.invoke('open_markdown_path', { path: docPath })
+  }, assetDocument)
+  try {
+    await first.page.waitForFunction(() => {
+      const img = document.querySelector('.tiptap-editor img')
+      return Boolean(img && img.complete && img.naturalWidth > 0)
+    }, null, { timeout: 10_000 })
+  } catch (err) {
+    const diag = await first.page.evaluate(() => {
+      const img = document.querySelector('.tiptap-editor img')
+      return { src: img?.getAttribute('src') ?? null, complete: img?.complete, naturalWidth: img?.naturalWidth }
+    })
+    throw new Error(`SVG image did not load: ${JSON.stringify(diag)} | errors=${JSON.stringify(errors)} | ${err}`)
+  }
+  await first.page.locator('.tiptap-editor').click()
+  await first.page.keyboard.press('Control+/')
+  const assetSource = await first.page.locator('.source-editor').textContent()
+  if (!assetSource?.includes('assets/视频生成与取消.svg')) {
+    throw new Error(`Expected relative SVG path in source mode, got: ${assetSource}`)
+  }
+
   await closeWindow(first.page, first.browser, firstApp)
   firstBrowser = null
 
@@ -207,7 +238,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 500))
 
   const tempRoot = path.resolve(os.tmpdir()) + path.sep
-  const cleanupTargets = [userDataDir, firstDocument, secondDocument].map((target) => path.resolve(target))
+  const cleanupTargets = [userDataDir, firstDocument, secondDocument, assetTestDir].map((target) => path.resolve(target))
   if (cleanupTargets.some((target) => !target.startsWith(tempRoot))) {
     console.error('Refusing to remove smoke files outside the temp directory:', cleanupTargets)
     process.exitCode = 1
@@ -216,6 +247,7 @@ try {
       fs.rmSync(userDataDir, { recursive: true, force: true })
       fs.rmSync(firstDocument, { force: true })
       fs.rmSync(secondDocument, { force: true })
+      fs.rmSync(assetTestDir, { recursive: true, force: true })
     } catch {
       // WebView2 may briefly keep temporary profile handles open during shutdown.
     }

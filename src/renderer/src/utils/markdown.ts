@@ -1,3 +1,5 @@
+import { convertFileSrc } from '@tauri-apps/api/core'
+import { localPathFromAssetUrl } from '../../../shared/markdown-image-references'
 import { scopeDocumentThemeCss } from './document-themes'
 
 export type OutlineItem = {
@@ -110,11 +112,53 @@ export function countDocument(markdown: string): DocumentStats {
 }
 
 function isExternalImageSource(source: string): boolean {
-  return /^(?:https?:|data:|file:|blob:)/i.test(source)
+  return /^(?:https?:|data:|file:|blob:|asset:)/i.test(source)
 }
 
-function toFileUrl(filePath: string): string {
+function normalizePosixPath(value: string): string {
+  const slashed = value.replace(/\\/g, '/')
+  const drive = /^([a-z]:)\//i.exec(slashed)?.[1]
+  const isUnc = !drive && slashed.startsWith('//')
+  const prefix = drive ? `${drive}/` : isUnc ? '//' : slashed.startsWith('/') ? '/' : ''
+  const rest = drive ? slashed.slice(3) : isUnc ? slashed.slice(2) : slashed.replace(/^\//, '')
+  const parts: string[] = []
+  for (const part of rest.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.length && parts[parts.length - 1] !== '..') parts.pop()
+      else if (!prefix) parts.push(part)
+      continue
+    }
+    parts.push(part)
+  }
+  return `${prefix}${parts.join('/')}`.replace(/\/$/, '')
+}
+
+function toRelativePosixPath(fromDir: string, toPath: string, caseInsensitive: boolean): string {
+  const fromParts = normalizePosixPath(fromDir).split('/').filter(Boolean)
+  const toParts = normalizePosixPath(toPath).split('/').filter(Boolean)
+  const norm = (segment: string) => (caseInsensitive ? segment.toLowerCase() : segment)
+  let shared = 0
+  while (
+    shared < fromParts.length &&
+    shared < toParts.length &&
+    norm(fromParts[shared]) === norm(toParts[shared])
+  ) {
+    shared += 1
+  }
+  return [...Array(fromParts.length - shared).fill('..'), ...toParts.slice(shared)].join('/')
+}
+
+export function getDocumentBaseDirectory(documentPath: string, workspaceRoot: string): string {
+  if (documentPath) return documentPath.replace(/[\\/][^\\/]+$/, '')
+  return workspaceRoot
+}
+
+export function toLocalAssetUrl(filePath: string): string {
   const normalized = filePath.replace(/\\/g, '/')
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    return convertFileSrc(normalized)
+  }
   return `file:///${encodeURI(normalized.replace(/^\/+/, ''))}`
 }
 
@@ -140,22 +184,38 @@ export function markdownForEditor(markdown: string, baseDir: string): string {
         const source = titleMatch ? titleMatch[1] : trimmed
         const titleSuffix = titleMatch ? titleMatch[2] : ''
         if (!source || isExternalImageSource(source)) return full
-        const absolute = `${baseDir.replace(/[\\/]$/, '')}/${source.replace(/^\.\//, '')}`
-        return `${prefix}${toFileUrl(absolute)}${titleSuffix}${suffix}`
+        let decoded = source
+        try {
+          decoded = decodeURIComponent(source)
+        } catch {
+          // Keep literal characters when percent sequences are malformed.
+        }
+        const absolute = /^(?:[a-z]:[\\/]|\/)/i.test(decoded)
+          ? normalizePosixPath(decoded)
+          : normalizePosixPath(`${baseDir}/${decoded}`)
+        return `${prefix}${toLocalAssetUrl(absolute)}${titleSuffix}${suffix}`
       })
     })
     .join('\n')
 }
 
-export function markdownFromEditor(markdown: string, workspaceRoot: string): string {
-  if (!workspaceRoot || !markdown.includes('file:///')) return markdown
+export function markdownFromEditor(markdown: string, baseDir: string, boundaryRoot = baseDir): string {
+  if (!baseDir || !/(?:file:\/\/\/|https?:\/\/asset\.localhost\/|asset:\/\/localhost\/)/i.test(markdown)) {
+    return markdown
+  }
 
-  return markdown.replace(/(!\[[^\]]*\]\()file:\/\/\/([^)]*?)([)])/gi, (full, prefix: string, encodedPath: string, suffix: string) => {
-    const absolute = decodeURI(encodedPath).replace(/^([A-Za-z]):/, '$1:')
-    const normalizedRoot = workspaceRoot.replace(/\\/g, '/').replace(/\/$/, '')
-    const normalizedAbsolute = absolute.replace(/\\/g, '/')
-    if (!normalizedAbsolute.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)) return full
-    return `${prefix}${normalizedAbsolute.slice(normalizedRoot.length + 1)}${suffix}`
+  const normalizedBoundary = normalizePosixPath(boundaryRoot || baseDir)
+  const isWindowsPath = /^[a-z]:[\\/]/i.test(baseDir) || baseDir.includes('\\') || /^[a-z]:[\\/]/i.test(normalizedBoundary)
+  const compareKey = (value: string) => (isWindowsPath ? value.toLowerCase() : value)
+  const boundaryPrefix = `${compareKey(normalizedBoundary)}/`
+
+  return markdown.replace(/(!\[[^\]]*\]\()((?:file:\/\/\/|https?:\/\/asset\.localhost\/|asset:\/\/localhost\/)[^)]*?)([)])/gi, (full, prefix: string, assetUrl: string, suffix: string) => {
+    const absolute = localPathFromAssetUrl(assetUrl)
+    if (!absolute) return full
+    const normalizedAbsolute = normalizePosixPath(absolute)
+    if (!compareKey(normalizedAbsolute).startsWith(boundaryPrefix)) return full
+    const relative = toRelativePosixPath(baseDir, normalizedAbsolute, isWindowsPath)
+    return `${prefix}${relative}${suffix}`
   })
 }
 

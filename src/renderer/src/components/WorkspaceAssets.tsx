@@ -1,5 +1,6 @@
 import { FolderOpen, Image as ImageIcon, RotateCw } from 'lucide-react'
 import type { WorkspaceImageAssetUsage } from '@shared/types'
+import { toLocalAssetUrl } from '@renderer/utils/markdown'
 
 type WorkspaceAssetsProps = {
   workspaceRoot: string
@@ -9,11 +10,6 @@ type WorkspaceAssetsProps = {
   onRefresh: () => void
   onOpenWorkspace: () => void
   onOpenDocument: (path: string) => void
-}
-
-function toFileUrl(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  return `file:///${encodeURI(normalized.replace(/^\/+/, ''))}`
 }
 
 export function WorkspaceAssets({
@@ -54,7 +50,7 @@ export function WorkspaceAssets({
           <div className="workspace-assets-list">
             {assets.map((asset) => (
               <article className={`workspace-asset${asset.referencedBy.length === 0 ? ' is-unreferenced' : ''}`} key={asset.path}>
-                <img className="workspace-asset-preview" src={toFileUrl(asset.path)} alt={`图片预览：${asset.name}`} loading="lazy" />
+                <img className="workspace-asset-preview" src={toLocalAssetUrl(asset.path)} alt={`图片预览：${asset.name}`} loading="lazy" />
                 <div className="workspace-asset-details">
                   <div className="workspace-asset-heading">
                     <strong title={asset.name}>{asset.name}</strong>

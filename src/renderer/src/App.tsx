@@ -35,7 +35,9 @@ import {
   buildUnstyledExportHtml,
   countDocument,
   extractOutline,
+  getDocumentBaseDirectory,
   markdownFromEditor,
+  toLocalAssetUrl,
 } from '@renderer/utils/markdown'
 import type { OutlineItem, OutlineMovePosition } from '@renderer/utils/markdown'
 import { buildDocxBase64FromHtml } from '@renderer/utils/docx-export'
@@ -201,15 +203,15 @@ export function App() {
     for (const tab of documentTabs) {
       if (!tab.path || !workspaceDocumentPathKey(tab.path, workspaceRoot).startsWith(rootPrefix)) continue
       const content = tab.id === activeTabId
-        ? mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, tab.workspaceRoot)
-        : tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, tab.workspaceRoot)
+        ? mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(tab.path, tab.workspaceRoot), tab.workspaceRoot)
+        : tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, getDocumentBaseDirectory(tab.path, tab.workspaceRoot), tab.workspaceRoot)
       documentsByPath.set(workspaceDocumentPathKey(tab.path, workspaceRoot), { path: tab.path, content })
     }
 
     if (activePath && workspaceDocumentPathKey(activePath, workspaceRoot).startsWith(rootPrefix)) {
       documentsByPath.set(workspaceDocumentPathKey(activePath, workspaceRoot), {
         path: activePath,
-        content: mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot),
+        content: mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot),
       })
     }
 
@@ -512,7 +514,7 @@ export function App() {
 
   const persistActiveTab = useCallback(async () => {
     if (!activePath || !dirty || externalChangeBanner) return
-    const currentContent = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
+    const currentContent = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot)
     await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, currentContent, 'auto'))
     setDocumentTabs((current) => current.map((tab) => tab.path === activePath
       ? { ...tab, markdown: currentContent, savedMarkdown: currentContent }
@@ -764,7 +766,7 @@ export function App() {
       for (const tab of closingTabs) {
         const { content, savedContent } = tabContent(tab)
         if (tab.path && content !== savedContent) {
-          const normalized = tab.mode === 'wysiwyg' ? content : markdownFromEditor(content, tab.workspaceRoot)
+          const normalized = tab.mode === 'wysiwyg' ? content : markdownFromEditor(content, getDocumentBaseDirectory(tab.path, tab.workspaceRoot), tab.workspaceRoot)
           await enqueueDocumentWrite(() => window.desktop.writeMarkdown(tab.path, normalized, 'auto'))
           await window.desktop.clearRecovery(tab.path)
           setDocumentTabs((current) => current.map((currentTab) => currentTab.id === tab.id
@@ -846,7 +848,7 @@ export function App() {
 
   const saveDocument = useCallback(async () => {
     try {
-      const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
+      const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot)
       if (!activePath) {
         const saved = await enqueueDocumentWrite(() => window.desktop.saveMarkdownAs('未命名.md', content))
         if (!saved) return
@@ -885,7 +887,7 @@ export function App() {
 
   const saveAs = useCallback(async () => {
     try {
-      const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
+      const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot)
       const saved = await enqueueDocumentWrite(() => window.desktop.saveMarkdownAs(activePath || '未命名.md', content))
       if (!saved) return
       const normalizedSaved = normalizeDocumentPath(saved.path)
@@ -912,7 +914,7 @@ export function App() {
   const handleRestoreVersion = useCallback(async (versionMarkdown: string) => {
     if (!activePath) return
     try {
-      const currentContent = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
+      const currentContent = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot)
       await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, currentContent, 'restore'))
       await enqueueDocumentWrite(() => window.desktop.writeMarkdown(activePath, versionMarkdown, 'manual'))
       setMarkdown(versionMarkdown)
@@ -1002,7 +1004,7 @@ export function App() {
 
     try {
       const relativePath = await window.desktop.copyAsset(sourcePath, workspaceRoot)
-      const source = `file:///${encodeURI(`${workspaceRoot.replace(/[\\/]$/, '')}/${relativePath}`.replace(/\\/g, '/'))}`
+      const source = toLocalAssetUrl(`${workspaceRoot.replace(/[\\/]$/, '')}/${relativePath}`)
       editorRef.current?.insertImage(source, sourcePath.split(/[\\/]/).pop() ?? '图片')
       showNotice('图片已复制到工作区 assets 目录')
     } catch (error) {
@@ -1314,7 +1316,7 @@ export function App() {
 
         for (const tab of currentTabs) {
           if (tab.path && tab.markdown !== tab.savedMarkdown) {
-            const normalized = tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, tab.workspaceRoot)
+            const normalized = tab.mode === 'wysiwyg' ? tab.markdown : markdownFromEditor(tab.markdown, getDocumentBaseDirectory(tab.path, tab.workspaceRoot), tab.workspaceRoot)
             try {
               await window.desktop.writeMarkdown(tab.path, normalized, 'auto')
               await window.desktop.clearRecovery(tab.path)
@@ -1395,7 +1397,7 @@ export function App() {
 
     setAutoSaveStatus('pending')
     const savePath = activePath
-    const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, workspaceRoot)
+    const content = mode === 'wysiwyg' ? markdown : markdownFromEditor(markdown, getDocumentBaseDirectory(activePath, workspaceRoot), workspaceRoot)
     const timer = window.setTimeout(() => {
       setAutoSaveStatus('saving')
       void enqueueDocumentWrite(() => window.desktop.writeMarkdown(savePath, content, 'auto'))
@@ -1898,6 +1900,7 @@ export function App() {
                 markdown={markdown}
                 mode={mode}
                 workspaceRoot={workspaceRoot}
+                documentPath={activePath}
                 scrollPositionKey={activePath || null}
                 enableTypewriter={typewriterMode}
                 focusMode={focusMode}

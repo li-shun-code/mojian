@@ -77,7 +77,7 @@ import {
 } from '@renderer/extensions/markdown-extensions'
 import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from '@renderer/utils/editor-preferences'
 import type { AiSelection, MarkdownMode } from '@shared/types'
-import { markdownForEditor, markdownFromEditor, moveOutlineSection, type OutlineMovePosition } from '@renderer/utils/markdown'
+import { getDocumentBaseDirectory, markdownForEditor, markdownFromEditor, moveOutlineSection, type OutlineMovePosition } from '@renderer/utils/markdown'
 import { findTextMatches, getSearchPatternError, replaceTextMatch, type TextSearchMatch, type TextSearchOptions } from '@shared/text-search'
 
 function isDarkUiActive(): boolean {
@@ -238,6 +238,8 @@ type MarkdownEditorProps = {
   markdown: string
   mode: MarkdownMode
   workspaceRoot: string
+  /** 当前文档绝对路径：用于按文档所在目录解析相对图片路径 */
+  documentPath?: string
   /** 当前文档标识：变化时读取/记录该文档的阅读滚动位置（null 表示未打开文件） */
   scrollPositionKey?: string | null
   enableTypewriter: boolean
@@ -600,6 +602,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     markdown,
     mode,
     workspaceRoot,
+    documentPath,
     scrollPositionKey,
     enableTypewriter = false,
     focusMode = false,
@@ -644,7 +647,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const onOpenPreviewRef = useRef(onOpenPreview)
   const onNavigateLinkRef = useRef(onNavigateLink)
   const onRunCodeRef = useRef(onRunCode)
+  const documentBaseDir = getDocumentBaseDirectory(documentPath ?? '', workspaceRoot)
   const workspaceRootRef = useRef(workspaceRoot)
+  const documentBaseDirRef = useRef(documentBaseDir)
   const preferencesRef = useRef(preferences)
 
   onMarkdownChangeRef.current = onMarkdownChange
@@ -655,6 +660,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   onNavigateLinkRef.current = onNavigateLink
   onRunCodeRef.current = onRunCode
   workspaceRootRef.current = workspaceRoot
+  documentBaseDirRef.current = documentBaseDir
   preferencesRef.current = preferences
   const scrollPositionKeyRef = useRef(scrollPositionKey)
   scrollPositionKeyRef.current = scrollPositionKey
@@ -908,7 +914,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
 
   const editor = useEditor({
     extensions,
-    content: markdownForEditor(markdown, workspaceRoot),
+    content: markdownForEditor(markdown, documentBaseDir),
     contentType: 'markdown',
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -1204,7 +1210,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       },
     },
     onUpdate: ({ editor: updatedEditor }) => {
-      const nextMarkdown = markdownFromEditor(updatedEditor.getMarkdown(), workspaceRootRef.current)
+      const nextMarkdown = markdownFromEditor(updatedEditor.getMarkdown(), documentBaseDirRef.current, workspaceRootRef.current)
       lastEditorMarkdownRef.current = nextMarkdown
       onMarkdownChangeRef.current(nextMarkdown)
     },
@@ -1657,7 +1663,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     if (!editor || mode !== 'wysiwyg') return
     if (lastEditorMarkdownRef.current === markdown) return
     try {
-      editor.commands.setContent(markdownForEditor(markdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
+      editor.commands.setContent(markdownForEditor(markdown, documentBaseDir), { emitUpdate: false, contentType: 'markdown' })
       const freshState = EditorState.create({
         schema: editor.state.schema,
         plugins: editor.state.plugins,
@@ -1672,7 +1678,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
         workspaceRoot,
       }).catch(() => undefined)
     }
-  }, [editor, markdown, mode, workspaceRoot])
+  }, [documentBaseDir, editor, markdown, mode, workspaceRoot])
 
   const getHtmlForExport = useCallback(async (forceLight = false) => {
     const useDark = !forceLight && isDarkUiActive()
@@ -1804,7 +1810,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     loadMarkdown: (nextMarkdown) => {
       lastEditorMarkdownRef.current = nextMarkdown
       if (!editor) return
-      editor.commands.setContent(markdownForEditor(nextMarkdown, workspaceRoot), { emitUpdate: false, contentType: 'markdown' })
+      editor.commands.setContent(markdownForEditor(nextMarkdown, documentBaseDir), { emitUpdate: false, contentType: 'markdown' })
       editor.view.updateState(EditorState.create({
         schema: editor.state.schema,
         plugins: editor.state.plugins,
@@ -1870,7 +1876,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     copyAsMarkdown: async () => {
       const text = mode === 'source'
         ? (sourceEditorRef.current?.getValue() ?? markdown)
-        : markdownFromEditor(editor?.getMarkdown() ?? markdown, workspaceRootRef.current)
+        : markdownFromEditor(editor?.getMarkdown() ?? markdown, documentBaseDirRef.current, workspaceRootRef.current)
       await copyText(text)
       return true
     },
@@ -2088,7 +2094,7 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       editor.commands.focus()
       return matches.length
     },
-  }), [editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, getPngForExport, markdown, mode, selectSearchMatch, workspaceRoot])
+  }), [documentBaseDir, editor, getCurrentSearchMatches, getHtmlForDocx, getHtmlForExport, getPngForExport, markdown, mode, selectSearchMatch])
 
   const renderedMathPreview = useMemo(() => {
     if (!mathEditor) return ''

@@ -37,6 +37,20 @@ describe('markdown helpers', () => {
     expect(markdownFromEditor(editorContent, root)).toBe(source)
   })
 
+  it('round-trips Tauri asset protocol URLs and subfolder Chinese SVG paths', () => {
+    const workspaceRoot = 'C:\\docs'
+    const docDir = 'C:\\docs\\flows'
+    const tauriWindowsSvg = '![流程图](http://asset.localhost/C%3A%2Fdocs%2Fflows%2Fassets%2F%E8%A7%86%E9%A2%91%E7%94%9F%E6%88%90%E4%B8%8E%E5%8F%96%E6%B6%88.svg)'
+    expect(markdownFromEditor(tauriWindowsSvg, docDir, workspaceRoot)).toBe('![流程图](assets/视频生成与取消.svg)')
+
+    const tauriMacPng = '![封面](asset://localhost/%2FUsers%2Fdemo%2Fdocs%2Fassets%2Fcover%20image.png)'
+    expect(markdownFromEditor(tauriMacPng, '/Users/demo/docs/flows', '/Users/demo/docs')).toBe('![封面](../assets/cover image.png)')
+
+    const encodedRelative = '![封面](assets/cover%20image.png)'
+    expect(markdownForEditor(encodedRelative, docDir)).toBe('![封面](file:///C:/docs/flows/assets/cover%20image.png)')
+    expect(markdownFromEditor(markdownForEditor('![封面](../assets/cover image.png)', docDir), docDir, workspaceRoot)).toBe('![封面](../assets/cover image.png)')
+  })
+
   it('finds local image links and ignores code examples and remote images', () => {
     expect(extractMarkdownImageSources([
       '![cover](assets/cover.png)',

@@ -1,6 +1,6 @@
 {
   "name": "mojian",
-  "version": "0.12.5",
+  "version": "0.12.6",
   "description": "Mojian: an AI-assisted Markdown writing studio for Windows and macOS.",
   "author": "Mojian",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "smoke:tauri": "node scripts/smoke-tauri.mjs",
     "release:check": "node scripts/release-check.mjs",
+    "release": "node scripts/release.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

@@ -24,6 +24,25 @@ function isLocalImageSource(source: string): boolean {
   return Boolean(source) && !source.startsWith('//') && !/^(?:https?|data|blob):/i.test(source)
 }
 
+export function localPathFromAssetUrl(source: string): string | null {
+  const isFileUrl = /^file:/i.test(source)
+  const isTauriAssetUrl = /^https?:\/\/asset\.localhost\//i.test(source) || /^asset:\/\/localhost\//i.test(source)
+  if (!isFileUrl && !isTauriAssetUrl) return null
+  try {
+    const url = new URL(source)
+    let localPath = isFileUrl && url.hostname
+      ? `//${url.hostname}${url.pathname}`
+      : isTauriAssetUrl
+        ? url.pathname.replace(/^\//, '')
+        : url.pathname
+    localPath = decodeURIComponent(localPath).replace(/\\/g, '/')
+    if (/^\/[a-z]:\//i.test(localPath)) localPath = localPath.slice(1)
+    return localPath
+  } catch {
+    return null
+  }
+}
+
 export function extractMarkdownImageSources(markdown: string): string[] {
   const text = stripFencedCode(markdown)
     .replace(/(`+)[^\n]*?\1/g, '')
@@ -83,17 +102,8 @@ function normalizePath(value: string): string {
 }
 
 function resolveImagePath(source: string, documentPath: string): string | null {
-  let localPath = source
-  if (/^file:/i.test(source)) {
-    try {
-      const url = new URL(source)
-      localPath = url.hostname ? `//${url.hostname}${url.pathname}` : url.pathname
-      localPath = decodeURIComponent(localPath)
-      if (/^\/[a-z]:\//i.test(localPath)) localPath = localPath.slice(1)
-    } catch {
-      return null
-    }
-  } else {
+  let localPath = localPathFromAssetUrl(source)
+  if (localPath === null) {
     if (/^[a-z][\w+.-]*:/i.test(source) && !/^[a-z]:[\\/]/i.test(source)) return null
     localPath = source.split(/[?#]/, 1)[0]
     try {
