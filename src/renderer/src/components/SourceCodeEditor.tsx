@@ -4,7 +4,7 @@ import { EditorView, drawSelection, dropCursor, highlightActiveLine, highlightAc
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
-import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { HighlightStyle, LanguageDescription, bracketMatching, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
 
@@ -22,6 +22,9 @@ export type SourceEditorHandle = {
 
 type SourceCodeEditorProps = {
   value: string
+  filePath?: string
+  readOnly?: boolean
+  ariaLabel?: string
   indentSize?: 2 | 4
   autoPair?: boolean
   enableTypewriter?: boolean
@@ -47,6 +50,11 @@ const mojianSourceHighlight = HighlightStyle.define([
   { tag: tags.string, color: 'var(--cm-string, #0a3069)' },
   { tag: tags.comment, color: 'var(--subtle)', fontStyle: 'italic' },
   { tag: tags.number, color: 'var(--cm-number, #0550ae)' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--cm-function, #8250df)' },
+  { tag: [tags.typeName, tags.className, tags.tagName], color: 'var(--cm-type, #116329)' },
+  { tag: [tags.attributeName, tags.propertyName], color: 'var(--cm-attr, #0550ae)' },
+  { tag: [tags.bool, tags.null, tags.atom], color: 'var(--cm-number, #0550ae)' },
+  { tag: tags.operator, color: 'var(--cm-keyword, #cf222e)' },
 ])
 
 const mojianSourceTheme = EditorView.theme({
@@ -97,13 +105,26 @@ const mojianSourceTheme = EditorView.theme({
 })
 
 export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorProps>(function SourceCodeEditor(
-  { value, indentSize = 2, autoPair = true, enableTypewriter = false, onChange, onCursorChange, onSelectionChange },
+  {
+    value,
+    filePath,
+    readOnly = false,
+    ariaLabel = 'Markdown 源码编辑器',
+    indentSize = 2,
+    autoPair = true,
+    enableTypewriter = false,
+    onChange,
+    onCursorChange,
+    onSelectionChange,
+  },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const indentCompartment = useRef(new Compartment())
   const autoPairCompartment = useRef(new Compartment())
+  const languageCompartment = useRef(new Compartment())
+  const readOnlyCompartment = useRef(new Compartment())
   const isExternalSyncRef = useRef(false)
   const onChangeRef = useRef(onChange)
   const onCursorChangeRef = useRef(onCursorChange)
@@ -158,14 +179,19 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
         dropCursor(),
         bracketMatching(),
         EditorView.lineWrapping,
-        markdown({ base: markdownLanguage, codeLanguages: languages }),
+        languageCompartment.current.of(
+          !filePath || /\.(?:md|markdown|mdown|mkdn|mkd)$/i.test(filePath)
+            ? markdown({ base: markdownLanguage, codeLanguages: languages })
+            : [],
+        ),
         syntaxHighlighting(mojianSourceHighlight),
         mojianSourceTheme,
         indentCompartment.current.of(indentUnit.of(' '.repeat(indentSize))),
-        autoPairCompartment.current.of(autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
+        autoPairCompartment.current.of(!readOnly && autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
+        readOnlyCompartment.current.of(readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         updateListener,
-        EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码编辑器', spellcheck: 'false' }),
+        EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'false' }),
       ],
     })
 
@@ -206,9 +232,44 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
     const view = viewRef.current
     if (!view) return
     view.dispatch({
-      effects: autoPairCompartment.current.reconfigure(autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
+      effects: autoPairCompartment.current.reconfigure(!readOnly && autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
     })
-  }, [autoPair])
+  }, [autoPair, readOnly])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: readOnlyCompartment.current.reconfigure(
+        readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
+      ),
+    })
+  }, [readOnly])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (!filePath || /\.(?:md|markdown|mdown|mkdn|mkd)$/i.test(filePath)) {
+      view.dispatch({
+        effects: languageCompartment.current.reconfigure(markdown({ base: markdownLanguage, codeLanguages: languages })),
+      })
+      return
+    }
+    const fileName = filePath.split(/[\\/]/).pop() ?? filePath
+    const matched = LanguageDescription.matchFilename(languages, fileName)
+    if (!matched) {
+      view.dispatch({ effects: languageCompartment.current.reconfigure([]) })
+      return
+    }
+    let cancelled = false
+    void matched.load().then((support) => {
+      if (cancelled || viewRef.current !== view) return
+      view.dispatch({ effects: languageCompartment.current.reconfigure(support) })
+    }).catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [filePath])
 
   useImperativeHandle(ref, () => ({
     focus: () => viewRef.current?.focus(),

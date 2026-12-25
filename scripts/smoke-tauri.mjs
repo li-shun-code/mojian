@@ -17,6 +17,8 @@ const assetSubDir = path.join(assetTestDir, 'flows')
 const assetSvgDir = path.join(assetSubDir, 'assets')
 const assetDocument = path.join(assetSubDir, '视频生成与取消.md')
 const assetSvgPath = path.join(assetSvgDir, '视频生成与取消.svg')
+const assetHtmlPath = path.join(assetSvgDir, '视频生成与取消.html')
+const assetPyPath = path.join(assetSvgDir, 'tool_check.py')
 const errors = []
 
 fs.mkdirSync(userDataDir, { recursive: true })
@@ -24,7 +26,13 @@ fs.mkdirSync(assetSvgDir, { recursive: true })
 fs.writeFileSync(firstDocument, '# First launch\n\nFirst startup document.', 'utf8')
 fs.writeFileSync(secondDocument, '# Second launch\n\nSecond startup document.', 'utf8')
 fs.writeFileSync(assetSvgPath, '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#2563eb"/></svg>', 'utf8')
-fs.writeFileSync(assetDocument, '# 本地 SVG\n\n![视频生成与取消](assets/视频生成与取消.svg)', 'utf8')
+fs.writeFileSync(assetHtmlPath, '<!doctype html><html><body><h1>流程图预览</h1></body></html>', 'utf8')
+fs.writeFileSync(assetPyPath, '"""Check preview."""\nfrom __future__ import annotations\nVALUE = 1\n', 'utf8')
+fs.writeFileSync(
+  assetDocument,
+  '# 本地 SVG\n\n![视频生成与取消](assets/视频生成与取消.svg)\n\n[打开 HTML 流程图](assets/视频生成与取消.html)\n\n[查看 Python 脚本](assets/tool_check.py#L2)',
+  'utf8',
+)
 
 function startTauri(documentPath, port) {
   const isWin = process.platform === 'win32'
@@ -179,6 +187,35 @@ try {
   if (!assetSource?.includes('assets/视频生成与取消.svg')) {
     throw new Error(`Expected relative SVG path in source mode, got: ${assetSource}`)
   }
+  await first.page.keyboard.press('Control+/')
+  await first.page.locator('.tiptap-editor').waitFor({ state: 'visible', timeout: 5_000 })
+
+  // Verify clicking HTML and Python links opens the read-only right preview drawer via real Tauri asset/fs bridges.
+  await first.page.getByRole('link', { name: '打开 HTML 流程图' }).click()
+  const previewDrawer = first.page.locator('.file-preview-drawer')
+  await previewDrawer.waitFor({ state: 'visible', timeout: 10_000 })
+  await first.page
+    .frameLocator('.file-preview-drawer iframe.file-preview-iframe')
+    .locator('h1')
+    .waitFor({ state: 'visible', timeout: 10_000 })
+  const htmlHeading = await first.page
+    .frameLocator('.file-preview-drawer iframe.file-preview-iframe')
+    .locator('h1')
+    .textContent()
+  if (!htmlHeading?.includes('流程图预览')) {
+    throw new Error(`Expected HTML iframe heading, got: ${htmlHeading}`)
+  }
+  if (await first.page.locator('.document-tab').count() !== 3) {
+    throw new Error(`HTML preview opened an extra tab: count=${await first.page.locator('.document-tab').count()}`)
+  }
+
+  await first.page.getByRole('link', { name: '查看 Python 脚本' }).click()
+  await first.page.waitForFunction(() => {
+    const content = document.querySelector('.file-preview-drawer .cm-content')
+    return Boolean(content?.textContent?.includes('from __future__ import annotations'))
+  }, null, { timeout: 10_000 })
+  await first.page.keyboard.press('Escape')
+  await previewDrawer.waitFor({ state: 'hidden', timeout: 5_000 })
 
   await closeWindow(first.page, first.browser, firstApp)
   firstBrowser = null

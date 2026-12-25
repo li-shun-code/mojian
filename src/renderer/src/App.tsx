@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceImageAsset, WorkspaceImageAssetUsage, WorkspaceMarkdownContent, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
+import { classifyDocumentKind, parseLineAnchor, shouldReadTextContent } from '@shared/document-kind'
 import { FileTree } from '@renderer/components/FileTree'
 import { WorkspaceAssets } from '@renderer/components/WorkspaceAssets'
 import { IconButton } from '@renderer/components/IconButton'
@@ -30,6 +31,7 @@ import { SettingsModal, type SettingsTab } from './components/SettingsModal'
 import { CodeRunnerDialog } from '@renderer/components/CodeRunnerDialog'
 import { VersionHistoryModal } from '@renderer/components/VersionHistoryModal'
 import { ContextMenu, type ContextMenuItem } from '@renderer/components/ContextMenu'
+import { FilePreviewDrawer, type PreviewDrawerDocument } from '@renderer/components/FilePreviewDrawer'
 import {
   buildExportHtml,
   buildUnstyledExportHtml,
@@ -175,6 +177,8 @@ export function App() {
   const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState<EditorPreview | null>(null)
   const [previewZoom, setPreviewZoom] = useState(1)
+  const [previewDrawer, setPreviewDrawer] = useState<PreviewDrawerDocument | null>(null)
+  const previewDrawerRequestIdRef = useRef(0)
   const [recoveryBanner, setRecoveryBanner] = useState<{ path: string; snapshot: RecoverySnapshot } | null>(null)
   const [externalChangeBanner, setExternalChangeBanner] = useState<{ path: string; newContent: string } | null>(null)
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
@@ -547,8 +551,75 @@ export function App() {
     setCursor({ line: 1, column: 1 })
   }, [activeTabId, documentTabs, persistActiveTab, showNotice])
 
+  const openPreviewDrawer = useCallback(async (
+    filePath: string,
+    targetLine: number | null = null,
+    contentOverride?: string,
+  ) => {
+    const kind = classifyDocumentKind(filePath)
+    if (kind === 'markdown') return
+    const requestId = ++previewDrawerRequestIdRef.current
+    const needsText = shouldReadTextContent(kind, filePath)
+    if (!needsText) {
+      setPreviewDrawer({
+        path: filePath,
+        kind,
+        content: '',
+        loading: false,
+        error: '',
+        targetLine,
+      })
+      return
+    }
+    if (contentOverride !== undefined) {
+      setPreviewDrawer({
+        path: filePath,
+        kind,
+        content: contentOverride,
+        loading: false,
+        error: '',
+        targetLine,
+      })
+      return
+    }
+    setPreviewDrawer({
+      path: filePath,
+      kind,
+      content: '',
+      loading: true,
+      error: '',
+      targetLine,
+    })
+    try {
+      const content = await window.desktop.readMarkdown(filePath)
+      if (previewDrawerRequestIdRef.current !== requestId) return
+      setPreviewDrawer({
+        path: filePath,
+        kind,
+        content,
+        loading: false,
+        error: '',
+        targetLine,
+      })
+    } catch (error) {
+      if (previewDrawerRequestIdRef.current !== requestId) return
+      setPreviewDrawer({
+        path: filePath,
+        kind,
+        content: '',
+        loading: false,
+        error: error instanceof Error ? error.message : '读取文件失败',
+        targetLine,
+      })
+    }
+  }, [])
+
   const openDocument = useCallback(async (filePath: string, contentOverride?: string) => {
     try {
+      if (classifyDocumentKind(filePath) !== 'markdown') {
+        await openPreviewDrawer(filePath, null, contentOverride)
+        return
+      }
       const resolvedPath = filePath
       const normalizedPath = normalizeDocumentPath(resolvedPath)
       const existingTab = documentTabsRef.current.find((tab) => tab.path && normalizeDocumentPath(tab.path) === normalizedPath)
@@ -636,7 +707,7 @@ export function App() {
         message: error instanceof Error ? error.message : String(error),
       }).catch(() => undefined)
     }
-  }, [activateDocumentTab, activeTabId, documentTabs, persistActiveTab, refreshTree, rememberRecent, showNotice, workspaceRoot])
+  }, [activateDocumentTab, activeTabId, documentTabs, openPreviewDrawer, persistActiveTab, refreshTree, rememberRecent, showNotice, workspaceRoot])
 
   const handleApplyRecovery = useCallback(async () => {
     if (!recoveryBanner) return
@@ -1070,7 +1141,7 @@ export function App() {
       return
     }
 
-    // 3. 关联 Markdown 文档跳转
+    // 3. 关联文档或外部可预览文件跳转
     const [pathPart, anchorPart] = href.split('#')
     const targetRelativePath = decodeURIComponent(pathPart).trim()
     if (!targetRelativePath) return
@@ -1079,6 +1150,15 @@ export function App() {
     const fullPath = await window.desktop.resolvePath(currentDir, targetRelativePath)
     if (!fullPath) {
       showNotice(`无法定位关联文档：${targetRelativePath}`)
+      return
+    }
+
+    const targetKind = classifyDocumentKind(fullPath)
+    if (targetKind !== 'markdown') {
+      const targetLine = parseLineAnchor(anchorPart)
+      await openPreviewDrawer(fullPath, targetLine)
+      const fileName = fullPath.split(/[\\/]/).pop() || targetRelativePath
+      showNotice(`已在右侧只读预览：${fileName}`)
       return
     }
 
@@ -1104,7 +1184,7 @@ export function App() {
     } catch (err) {
       showNotice(err instanceof Error ? err.message : '打开关联文档失败')
     }
-  }, [activePath, handleOutlineSelect, openDocument, outline, showNotice, workspaceRoot])
+  }, [activePath, handleOutlineSelect, openDocument, openPreviewDrawer, outline, showNotice, workspaceRoot])
 
   const openWelcomeDocument = useCallback(() => {
     const existing = documentTabs.find((tab) => !tab.path && tab.markdown === WELCOME_DOCUMENT_MARKDOWN)
@@ -1339,7 +1419,7 @@ export function App() {
       return getCurrentWebview().onDragDropEvent((event) => {
         if (event.payload.type !== 'drop') return
         const paths = event.payload.paths ?? []
-        const mdPath = paths.find((p) => /\.(md|markdown|mdown|mkdn|mkd)$/i.test(p))
+        const mdPath = paths.find((p) => classifyDocumentKind(p) === 'markdown')
         if (mdPath) {
           void openDocument(mdPath)
           return
@@ -1347,6 +1427,11 @@ export function App() {
         const imgPath = paths.find((p) => /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(p))
         if (imgPath) {
           void handleDropImage(imgPath)
+          return
+        }
+        const previewPath = paths.find((p) => classifyDocumentKind(p) !== 'markdown')
+        if (previewPath) {
+          void openPreviewDrawer(previewPath)
         }
       })
     }).then((fn) => { unlistenDrop = fn }).catch(() => undefined)
@@ -1355,7 +1440,7 @@ export function App() {
       unlistenClose?.()
       unlistenDrop?.()
     }
-  }, [activePath, activeTabId, documentTabs, handleDropImage, markdown, mode, openDocument, savedMarkdown, workspaceRoot])
+  }, [activePath, activeTabId, documentTabs, handleDropImage, markdown, mode, openDocument, openPreviewDrawer, savedMarkdown, workspaceRoot])
 
   useEffect(() => window.desktop.onFileChanged((filePath) => {
     if (filePath !== activePath) return
@@ -1463,6 +1548,23 @@ export function App() {
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        previewDrawer &&
+        !settingsOpen &&
+        !versionHistoryOpen &&
+        !runnerDialog &&
+        !searchOpen &&
+        !shortcutsOpen &&
+        !quickOpenOpen &&
+        !linkPromptOpen &&
+        !imagePromptOpen &&
+        !document.querySelector('.slash-menu, .slash-command-menu, .math-editor-popover, .context-menu')
+      ) {
+        event.preventDefault()
+        setPreviewDrawer(null)
+        return
+      }
       if (event.defaultPrevented) return
       const key = event.key.toLowerCase()
       const isTextField = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
@@ -1542,7 +1644,7 @@ export function App() {
       window.removeEventListener('keydown', onModeToggle, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, quickOpenOpen, saveAs, saveDocument, searchQuery, shortcutsOpen, toggleMode, toggleSidebar])
+  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, previewDrawer, quickOpenOpen, runnerDialog, saveAs, saveDocument, searchOpen, searchQuery, settingsOpen, shortcutsOpen, toggleMode, toggleSidebar, versionHistoryOpen])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
   const lineCount = useMemo(() => (deferredMarkdown ? deferredMarkdown.split(/\r?\n/).length : 0), [deferredMarkdown])
@@ -1971,6 +2073,14 @@ export function App() {
             </footer>
           )}
         </section>
+
+        {previewDrawer && (
+          <FilePreviewDrawer
+            document={previewDrawer}
+            onClose={() => setPreviewDrawer(null)}
+            onNotice={showNotice}
+          />
+        )}
       </div>
 
       {searchOpen && (

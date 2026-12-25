@@ -131,16 +131,67 @@ async fn choose_workspace(app: AppHandle) -> Result<Option<String>, String> {
     Ok(Some(root_str))
 }
 
+fn is_binary_preview_extension(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some(
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "bmp"
+                | "ico"
+                | "avif"
+                | "pdf"
+                | "zip"
+                | "gz"
+                | "tar"
+                | "7z"
+                | "rar"
+                | "exe"
+                | "dll"
+                | "bin"
+        )
+    )
+}
+
+fn read_opened_document_content(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err(format!("文件不存在：{}", path.display()));
+    }
+    if is_binary_preview_extension(path) {
+        return Ok(String::new());
+    }
+    match fs::read_to_string(path) {
+        Ok(content) => Ok(content),
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => Ok(String::new()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 #[tauri::command]
 async fn open_markdown_dialog(app: AppHandle) -> Result<(), String> {
     let picked = app
         .dialog()
         .file()
+        .add_filter(
+            "支持的文件",
+            &[
+                "md", "markdown", "mdown", "mkdn", "mkd", "html", "htm", "py", "ts", "tsx", "js",
+                "jsx", "json", "yaml", "yml", "xml", "css", "scss", "sql", "rs", "go", "java",
+                "txt", "log", "pdf", "png", "jpg", "jpeg", "webp", "svg",
+            ],
+        )
         .add_filter("Markdown", &["md", "markdown", "mdown", "mkdn", "mkd"])
+        .add_filter("All Files", &["*"])
         .blocking_pick_file();
     if let Some(file) = picked {
         let path = file.into_path().map_err(|e| e.to_string())?;
-        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let content = read_opened_document_content(&path)?;
         let _ = app.emit(
             "document-opened",
             OpenedDocument {
@@ -158,8 +209,11 @@ fn open_markdown_path(
     watcher: State<'_, FileWatcherState>,
     path: String,
 ) -> Result<(), String> {
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    watcher.watch(app.clone(), Path::new(&path));
+    let path_ref = Path::new(&path);
+    let content = read_opened_document_content(path_ref)?;
+    if !is_binary_preview_extension(path_ref) {
+        watcher.watch(app.clone(), path_ref);
+    }
     let _ = app.emit("document-opened", OpenedDocument { path, content });
     Ok(())
 }
@@ -180,8 +234,10 @@ fn take_startup_document(
     let Some(path) = path else {
         return Ok(None);
     };
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    watcher.watch(app, &path);
+    let content = read_opened_document_content(&path)?;
+    if !is_binary_preview_extension(&path) {
+        watcher.watch(app, &path);
+    }
     Ok(Some(OpenedDocument {
         path: path.to_string_lossy().to_string(),
         content,
