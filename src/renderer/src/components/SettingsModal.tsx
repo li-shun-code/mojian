@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { AppSettings, ExecutionRequest, RunnerDefinition, UpdateState } from '@shared/types'
 import { DocumentThemesTab } from '@renderer/components/DocumentThemesTab'
+import { ReleaseNotesView } from '@renderer/components/ReleaseNotesView'
 import { DEFAULT_EDITOR_PREFERENCES, type EditorPreferences } from '@renderer/utils/editor-preferences'
 
 export type SettingsTab = 'appearance' | 'editor' | 'markdown' | 'theme' | 'runners' | 'about'
@@ -182,6 +183,10 @@ export function SettingsModal({
     } finally {
       setIsCheckingUpdate(false)
     }
+  }, [])
+
+  const handleDownloadUpdate = useCallback(() => {
+    void window.desktop.downloadUpdate().then(setUpdateState).catch(() => undefined)
   }, [])
 
   const handleInstallUpdate = useCallback(() => {
@@ -968,6 +973,16 @@ export function SettingsModal({
                     {isCheckingUpdate || updateState.status === 'checking' ? '正在检查更新…' : '检查更新'}
                   </span>
                 </button>
+                {updateState.status === 'available' && (
+                  <button
+                    type="button"
+                    className="settings-modal-btn is-primary"
+                    onClick={handleDownloadUpdate}
+                  >
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>立即更新 v{updateState.version}</span>
+                  </button>
+                )}
                 {updateState.status === 'downloaded' && (
                   <button
                     type="button"
@@ -988,7 +1003,7 @@ export function SettingsModal({
               {updateState.status === 'available' && (
                 <div className="settings-ai-test-result is-success">
                   <CheckCircle2 size={15} strokeWidth={2} aria-hidden="true" />
-                  <span>发现新版本 v{updateState.version}，正在后台下载…</span>
+                  <span>发现新版本 v{updateState.version}，确认后开始下载</span>
                 </div>
               )}
               {updateState.status === 'downloading' && (
@@ -1013,6 +1028,16 @@ export function SettingsModal({
                   <CheckCircle2 size={15} strokeWidth={2} aria-hidden="true" />
                   <span>新版本 v{updateState.version} 已下载完成，可重启安装</span>
                 </div>
+              )}
+              {(updateState.status === 'available' ||
+                updateState.status === 'downloading' ||
+                updateState.status === 'downloaded') && (
+                <section className="update-notes-box" aria-label="更新说明">
+                  <div className="update-notes-header">
+                    <strong>v{updateState.version} 更新说明</strong>
+                  </div>
+                  <ReleaseNotesView notes={updateState.notes} releaseUrl={updateState.releaseUrl} />
+                </section>
               )}
               {updateState.status === 'error' && (
                 <div className="settings-ai-test-result is-error">

@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import type { DesktopBridge, OpenedDocument, WorkspaceImageAssetUsage, FileNode, MenuCommand } from '../../src/shared/types'
+import type { DesktopBridge, OpenedDocument, WorkspaceImageAssetUsage, FileNode, MenuCommand, UpdateState } from '../../src/shared/types'
 
 type RendererOptions = {
   startupDocument?: OpenedDocument | null
@@ -15,6 +15,8 @@ type RendererTestApi = {
   seedDocument: (path: string, content: string) => void
   setWorkspace: (root: string, tree: FileNode[], assets?: WorkspaceImageAssetUsage[]) => void
   setExportPath: (path: string) => void
+  setUpdateState: (state: UpdateState) => void
+  getUpdateActionCounts: () => { downloadUpdateCalls: number; installUpdateCalls: number }
   setNextHtmlKind: (kind: 'html' | 'unstyledHtml') => void
   getExport: (kind: 'html' | 'unstyledHtml' | 'pdf' | 'docx' | 'png') => CapturedExport | null
   getStartupReadCount: () => number
@@ -52,7 +54,9 @@ function installRendererBridge(options: RendererOptions): void {
   let workspaceRoot = ''
   let workspaceTree: FileNode[] = []
   let workspaceAssets: WorkspaceImageAssetUsage[] = []
-  const updateState = { status: 'idle' as const }
+  let updateState: import('../../src/shared/types').UpdateState = { status: 'idle', currentVersion: '0.12.7' }
+  let downloadUpdateCalls = 0
+  let installUpdateCalls = 0
   const settings = { runners: {}, ai: { baseUrl: '', model: '', apiKeyConfigured: false } }
   let activeDocumentTheme = 'github'
 
@@ -136,7 +140,13 @@ function installRendererBridge(options: RendererOptions): void {
     }),
     cancelExecution: async () => true,
     checkForUpdates: async () => updateState,
-    installUpdate: async () => undefined,
+    downloadUpdate: async () => {
+      downloadUpdateCalls += 1
+      return updateState
+    },
+    installUpdate: async () => {
+      installUpdateCalls += 1
+    },
     getUpdateState: async () => updateState,
     onUpdateState: (callback) => subscribe('updateState', callback),
     onAiStream: (callback) => subscribe('aiStream', callback),
@@ -158,6 +168,11 @@ function installRendererBridge(options: RendererOptions): void {
       workspaceAssets = assets
     },
     setExportPath: (path) => { exportPath = path },
+    setUpdateState: (next) => {
+      updateState = next
+      emit('updateState', next)
+    },
+    getUpdateActionCounts: () => ({ downloadUpdateCalls, installUpdateCalls }),
     setNextHtmlKind: (kind) => { nextHtmlKind = kind },
     getExport: (kind) => exports[kind],
     getStartupReadCount: () => startupReadCount,
@@ -183,6 +198,10 @@ export class RendererHarness {
 
   async setExportPath(path: string): Promise<void> {
     await this.page.evaluate((value) => window.__mojianTest.setExportPath(value), path)
+  }
+
+  async setUpdateState(state: UpdateState): Promise<void> {
+    await this.page.evaluate((value) => window.__mojianTest.setUpdateState(value), state)
   }
 
   async setNextHtmlKind(kind: 'html' | 'unstyledHtml'): Promise<void> {

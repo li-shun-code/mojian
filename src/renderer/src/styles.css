@@ -2161,6 +2161,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 }
 
 .icon-button {
+  position: relative;
   display: inline-grid;
   width: 32px;
   height: 32px;
@@ -2180,6 +2181,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .icon-button:disabled { cursor: not-allowed; opacity: 0.45; }
+.icon-button-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--surface-soft);
+}
 
 /* ==========================================================================
    AI Assistant Panel
@@ -4208,6 +4219,170 @@ kbd {
   height: 100%;
   background: var(--accent, #4a7dff);
   transition: width 0.3s ease;
+}
+
+.update-modal-card {
+  width: min(560px, 100%);
+}
+
+.update-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.update-version-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.update-version-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.update-version-label {
+  color: var(--muted);
+}
+
+.update-version-value {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.update-version-value.is-latest {
+  color: var(--accent);
+}
+
+.update-status-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.update-status-card.is-highlight {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.update-status-card.is-success {
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+  color: var(--success);
+}
+
+.update-status-card.is-error {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}
+
+.update-notes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.update-notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.update-release-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.update-notes-body {
+  max-height: 240px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.update-notes-body h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.update-notes-body h4:first-child {
+  margin-top: 0;
+}
+
+.update-notes-body p {
+  margin: 4px 0;
+}
+
+.update-notes-body ul {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+}
+
+.update-notes-body li {
+  margin: 3px 0;
+}
+
+.update-notes-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surface-soft);
+}
+
+.update-notes-body a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.update-notes-body a:hover {
+  text-decoration: underline;
+}
+
+.update-notes-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 /* ==========================================================================

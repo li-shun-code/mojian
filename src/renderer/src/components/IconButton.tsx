@@ -6,9 +6,10 @@ type IconButtonProps = {
   onClick: () => void
   active?: boolean
   disabled?: boolean
+  badge?: boolean
 }
 
-export function IconButton({ icon: Icon, label, onClick, active = false, disabled = false }: IconButtonProps) {
+export function IconButton({ icon: Icon, label, onClick, active = false, disabled = false, badge = false }: IconButtonProps) {
   return (
     <button
       type="button"
@@ -20,6 +21,7 @@ export function IconButton({ icon: Icon, label, onClick, active = false, disable
       onClick={onClick}
     >
       <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+      {badge && <span className="icon-button-badge" aria-hidden="true" />}
     </button>
   )
 }

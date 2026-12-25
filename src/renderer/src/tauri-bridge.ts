@@ -78,6 +78,7 @@ export function installTauriDesktopBridge(): void {
     executeCode: (request) => invoke('execute_code', { request }),
     cancelExecution: (executionId) => invoke('cancel_execution', { executionId }),
     checkForUpdates: () => invoke('check_for_updates'),
+    downloadUpdate: () => invoke('download_update'),
     installUpdate: () => invoke('install_update'),
     getUpdateState: () => invoke('get_update_state'),
     onUpdateState: (callback) => subscribe<UpdateState>('update-state', callback),

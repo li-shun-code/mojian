@@ -32,6 +32,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Mojian",
+    "homepage": "https://github.com/li-shun-code/mojian",
+    "shortDescription": "Mojian Markdown Studio",
+    "copyright": "Copyright © 2026 Mojian",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,6 +43,26 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"],
+        "customLanguageFiles": {
+          "SimpChinese": "./installer/SimpChinese.nsh"
+        },
+        "displayLanguageSelector": false,
+        "installerIcon": "./icons/icon.ico",
+        "uninstallerIcon": "./icons/icon.ico",
+        "sidebarImage": "./installer/sidebar.bmp",
+        "headerImage": "./installer/header.bmp",
+        "uninstallerHeaderImage": "./installer/header.bmp",
+        "startMenuFolder": "Mojian"
+      }
+    },
     "fileAssociations": [
       {
         "ext": ["md", "markdown", "mdown", "mkdn", "mkd"],

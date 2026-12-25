@@ -595,7 +595,12 @@ async fn cancel_execution(
 
 #[tauri::command]
 async fn check_for_updates(app: AppHandle, updater: State<'_, UpdaterState>) -> Result<UpdateState, String> {
-    Ok(updater.inner().clone().check_and_download(app).await)
+    Ok(updater.inner().clone().check_only(app).await)
+}
+
+#[tauri::command]
+async fn download_update(app: AppHandle, updater: State<'_, UpdaterState>) -> Result<UpdateState, String> {
+    Ok(updater.inner().clone().start_download(app).await)
 }
 
 #[tauri::command]
@@ -677,7 +682,7 @@ pub fn run() {
             let startup_updater = updater_state.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                let _ = startup_updater.check_and_download(startup_app).await;
+                let _ = startup_updater.check_only(startup_app).await;
             });
 
             // 记录启动参数里的 Markdown 文件，等渲染端就绪后主动取走
@@ -734,6 +739,7 @@ pub fn run() {
             execute_code,
             cancel_execution,
             check_for_updates,
+            download_update,
             install_update,
             get_update_state,
             log_to_file,

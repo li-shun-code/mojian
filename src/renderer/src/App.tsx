@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import {
   AlertTriangle,
   AlignCenter,
+  ArrowUpCircle,
   Camera,
   ChevronLeft,
   Code2,
@@ -32,6 +33,7 @@ import { CodeRunnerDialog } from '@renderer/components/CodeRunnerDialog'
 import { VersionHistoryModal } from '@renderer/components/VersionHistoryModal'
 import { ContextMenu, type ContextMenuItem } from '@renderer/components/ContextMenu'
 import { FilePreviewDrawer, type PreviewDrawerDocument } from '@renderer/components/FilePreviewDrawer'
+import { UpdateModal } from '@renderer/components/UpdateModal'
 import {
   buildExportHtml,
   buildUnstyledExportHtml,
@@ -188,6 +190,7 @@ export function App() {
   const [runnerDialog, setRunnerDialog] = useState<{ language: string; code: string; workingDirectory?: string } | null>(null)
   const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' })
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
 
   useEffect(() => {
     setSearchPosition(null)
@@ -343,6 +346,31 @@ export function App() {
     setSettingsTab(tab)
     setSettingsOpen(true)
   }, [])
+
+  const handleCheckForUpdates = useCallback(async () => {
+    const next = await window.desktop.checkForUpdates()
+    setUpdateState(next)
+  }, [])
+
+  const handleDownloadUpdate = useCallback(async () => {
+    const next = await window.desktop.downloadUpdate()
+    setUpdateState(next)
+  }, [])
+
+  const handleInstallUpdate = useCallback(async () => {
+    await window.desktop.installUpdate()
+  }, [])
+
+  const handleOpenUpdateModal = useCallback(() => {
+    setUpdateModalOpen(true)
+    if (
+      updateState.status === 'idle' ||
+      updateState.status === 'not-available' ||
+      updateState.status === 'error'
+    ) {
+      void handleCheckForUpdates()
+    }
+  }, [handleCheckForUpdates, updateState.status])
 
   // 在线升级：订阅主进程状态；发现新版本时提示用户（用户确认后才下载/安装）
   useEffect(() => {
@@ -1552,6 +1580,7 @@ export function App() {
         event.key === 'Escape' &&
         previewDrawer &&
         !settingsOpen &&
+        !updateModalOpen &&
         !versionHistoryOpen &&
         !runnerDialog &&
         !searchOpen &&
@@ -1644,7 +1673,7 @@ export function App() {
       window.removeEventListener('keydown', onModeToggle, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, previewDrawer, quickOpenOpen, runnerDialog, saveAs, saveDocument, searchOpen, searchQuery, settingsOpen, shortcutsOpen, toggleMode, toggleSidebar, versionHistoryOpen])
+  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, previewDrawer, quickOpenOpen, runnerDialog, saveAs, saveDocument, searchOpen, searchQuery, settingsOpen, shortcutsOpen, toggleMode, toggleSidebar, updateModalOpen, versionHistoryOpen])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
   const lineCount = useMemo(() => (deferredMarkdown ? deferredMarkdown.split(/\r?\n/).length : 0), [deferredMarkdown])
@@ -2029,6 +2058,25 @@ export function App() {
                 <IconButton icon={Columns2} label={wideEditor ? '切换标准阅读宽度' : '切换宽屏阅读'} onClick={toggleWideEditor} active={wideEditor} />
                 <IconButton icon={History} label="文档版本" onClick={() => setVersionHistoryOpen(true)} disabled={!activePath} />
                 <IconButton icon={Settings} label="首选项与设置 (Ctrl+,)" onClick={() => handleOpenSettings('appearance')} />
+                <IconButton
+                  icon={ArrowUpCircle}
+                  label={
+                    updateState.status === 'downloaded'
+                      ? `新版本 v${updateState.version} 已就绪，点击安装`
+                      : updateState.status === 'available'
+                        ? `发现新版本 v${updateState.version}，点击查看更新`
+                        : updateState.status === 'downloading'
+                          ? `正在下载新版本 v${updateState.version} (${updateState.percent ?? 0}%)`
+                          : '检查更新'
+                  }
+                  badge={
+                    updateState.status === 'available' ||
+                    updateState.status === 'downloading' ||
+                    updateState.status === 'downloaded'
+                  }
+                  active={updateModalOpen}
+                  onClick={handleOpenUpdateModal}
+                />
               </div>
               <span className="status-spacer" />
               <div className="status-info">
@@ -2327,13 +2375,22 @@ export function App() {
         onRestore={handleRestoreVersion}
       />
 
+      <UpdateModal
+        open={updateModalOpen}
+        updateState={updateState}
+        onCheckForUpdates={handleCheckForUpdates}
+        onDownloadUpdate={handleDownloadUpdate}
+        onInstallUpdate={handleInstallUpdate}
+        onClose={() => setUpdateModalOpen(false)}
+      />
+
       {(updateState.status === 'available' ||
         updateState.status === 'downloading' ||
         updateState.status === 'downloaded') &&
-        !updateBannerDismissed && (
+        !updateBannerDismissed && !updateModalOpen && (
           <div className="update-banner" role="status">
             <span className="update-banner-text">
-              {updateState.status === 'available' && `发现新版本 v${updateState.version}，正在后台下载…`}
+              {updateState.status === 'available' && `发现新版本 v${updateState.version}`}
               {updateState.status === 'downloading' &&
                 `正在下载新版本 v${updateState.version}… ${updateState.percent ?? 0}%`}
               {updateState.status === 'downloaded' && `新版本 v${updateState.version} 已就绪`}
@@ -2342,17 +2399,17 @@ export function App() {
               <button
                 type="button"
                 className="update-banner-btn is-primary"
-                onClick={() => void window.desktop.installUpdate()}
+                onClick={() => void handleInstallUpdate()}
               >
                 立即重启安装
               </button>
             ) : (
               <button
                 type="button"
-                className="update-banner-btn"
-                onClick={() => handleOpenSettings('about')}
+                className="update-banner-btn is-primary"
+                onClick={() => setUpdateModalOpen(true)}
               >
-                查看详情
+                {updateState.status === 'available' ? '查看更新说明' : '查看进度'}
               </button>
             )}
             <button

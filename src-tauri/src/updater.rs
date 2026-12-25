@@ -1,5 +1,6 @@
 use crate::types::UpdateState;
 use futures_util::StreamExt;
+use regex::Regex;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,23 +12,40 @@ use tokio::sync::Mutex;
 const GITHUB_API_LATEST_URL: &str = "https://api.github.com/repos/li-shun-code/mojian/releases/latest";
 const GITHUB_WEB_LATEST_URL: &str = "https://github.com/li-shun-code/mojian/releases/latest";
 const GITHUB_REPO_DOWNLOAD_BASE: &str = "https://github.com/li-shun-code/mojian/releases/download";
+const GITHUB_REPO_TAG_BASE: &str = "https://github.com/li-shun-code/mojian/releases/tag";
 
 #[derive(Clone, Default)]
 pub struct UpdaterState {
     inner: Arc<Mutex<UpdaterInner>>,
 }
 
+#[derive(Clone)]
+struct PendingDownload {
+    version: String,
+    asset_name: String,
+    download_url: String,
+    notes: Option<String>,
+    published_at: Option<String>,
+    release_url: Option<String>,
+}
+
 #[derive(Default)]
 struct UpdaterInner {
     state: UpdateStateRaw,
+    pending_download: Option<PendingDownload>,
     downloaded_path: Option<PathBuf>,
+    downloaded_version: Option<String>,
     in_flight: bool,
 }
 
 #[derive(Clone)]
 struct UpdateStateRaw {
     status: String,
+    current_version: Option<String>,
     version: Option<String>,
+    notes: Option<String>,
+    published_at: Option<String>,
+    release_url: Option<String>,
     percent: Option<f64>,
     error: Option<String>,
 }
@@ -36,7 +54,11 @@ impl Default for UpdateStateRaw {
     fn default() -> Self {
         Self {
             status: "idle".to_string(),
+            current_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             version: None,
+            notes: None,
+            published_at: None,
+            release_url: None,
             percent: None,
             error: None,
         }
@@ -47,11 +69,23 @@ impl From<UpdateStateRaw> for UpdateState {
     fn from(raw: UpdateStateRaw) -> Self {
         Self {
             status: raw.status,
+            current_version: raw.current_version,
             version: raw.version,
+            notes: raw.notes,
+            published_at: raw.published_at,
+            release_url: raw.release_url,
             percent: raw.percent,
             error: raw.error,
         }
     }
+}
+
+struct ReleaseMetadata {
+    version: String,
+    asset: Option<(String, String)>,
+    notes: Option<String>,
+    published_at: Option<String>,
+    release_url: Option<String>,
 }
 
 fn parse_semver(v: &str) -> (u64, u64, u64) {
@@ -108,8 +142,66 @@ fn fallback_asset_for_version(version: &str) -> Option<(String, String)> {
     }
 }
 
-async fn resolve_latest_release(client: &reqwest::Client) -> Result<(String, Option<(String, String)>), String> {
-    // Tier 1: GitHub Releases API (provides exact asset filenames and download URLs)
+fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+fn decode_basic_html_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn extract_release_notes_from_html(html: &str) -> Option<String> {
+    let body_marker = "class=\"markdown-body";
+    let start_idx = html.find(body_marker)?;
+    let content_start = html[start_idx..].find('>')? + start_idx + 1;
+    let slice = &html[content_start..];
+    // Stop before closing the release body container if nested divs are balanced, or before Box-footer / details
+    let end_idx = slice
+        .find("</div>")
+        .unwrap_or_else(|| slice.len().min(16_000));
+    let raw_fragment = &slice[..end_idx];
+
+    let normalized = raw_fragment
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("</li>", "\n")
+        .replace("</p>", "\n")
+        .replace("</h2>", "\n")
+        .replace("</h3>", "\n")
+        .replace("</h4>", "\n")
+        .replace("<li>", "- ")
+        .replace("<h2>", "## ")
+        .replace("<h3>", "### ")
+        .replace("<h4>", "#### ");
+
+    let tag_re = Regex::new(r"<[^>]+>").ok()?;
+    let stripped = tag_re.replace_all(&normalized, "");
+    let decoded = decode_basic_html_entities(&stripped);
+
+    let lines: Vec<&str> = decoded
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
+async fn resolve_latest_release(client: &reqwest::Client) -> Result<ReleaseMetadata, String> {
+    // Tier 1: GitHub Releases API (provides exact asset filenames, release notes body, and timestamps)
     if let Ok(resp) = client
         .get(GITHUB_API_LATEST_URL)
         .header("Accept", "application/vnd.github+json")
@@ -127,7 +219,17 @@ async fn resolve_latest_release(client: &reqwest::Client) -> Result<(String, Opt
                         .cloned()
                         .unwrap_or_default();
                     let picked = pick_installer_asset(&assets).or_else(|| fallback_asset_for_version(&version));
-                    return Ok((version, picked));
+                    let notes = non_empty_trimmed(release.get("body").and_then(|v| v.as_str()));
+                    let published_at = non_empty_trimmed(release.get("published_at").and_then(|v| v.as_str()));
+                    let release_url = non_empty_trimmed(release.get("html_url").and_then(|v| v.as_str()))
+                        .or_else(|| Some(format!("{GITHUB_REPO_TAG_BASE}/v{version}")));
+                    return Ok(ReleaseMetadata {
+                        version,
+                        asset: picked,
+                        notes,
+                        published_at,
+                        release_url,
+                    });
                 }
             }
         }
@@ -140,17 +242,74 @@ async fn resolve_latest_release(client: &reqwest::Client) -> Result<(String, Opt
         .await
         .map_err(|e| format!("无法连接 GitHub Releases：{e}"))?;
 
+    let status = web_resp.status();
     let final_url = web_resp.url().as_str().to_string();
     if let Some(tag_part) = final_url.split("/releases/tag/").nth(1) {
         let tag = tag_part.split(['?', '#', '/']).next().unwrap_or("");
         let version = tag.trim_start_matches(['v', 'V']).to_string();
         if !version.is_empty() {
             let asset = fallback_asset_for_version(&version);
-            return Ok((version, asset));
+            let html = web_resp.text().await.unwrap_or_default();
+            let notes = extract_release_notes_from_html(&html);
+            return Ok(ReleaseMetadata {
+                version,
+                asset,
+                notes,
+                published_at: None,
+                release_url: Some(final_url),
+            });
         }
     }
 
-    Err(format!("未能解析最新版本号（响应状态：{}）", web_resp.status()))
+    Err(format!("未能解析最新版本号（响应状态：{status}）"))
+}
+
+fn build_http_client(current_version: &str) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(format!("Mojian/{current_version}"))
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("初始化更新客户端失败：{e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn launch_windows_installer(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    fn to_wide(value: &std::ffi::OsStr) -> Vec<u16> {
+        value.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let verb = to_wide(std::ffi::OsStr::new("open"));
+    let file = to_wide(path.as_os_str());
+    // Use passive update mode with automatic app relaunch after installation completes.
+    let params = to_wide(std::ffi::OsStr::new("/P /UPDATE /R"));
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result <= 32 {
+        return Err(format!("启动安装程序失败（ShellExecute 错误码：{result}）"));
+    }
+    Ok(())
 }
 
 impl UpdaterState {
@@ -162,7 +321,10 @@ impl UpdaterState {
         {
             let mut inner = self.inner.lock().await;
             inner.state = next.clone();
-            if matches!(next.status.as_str(), "not-available" | "error" | "unsupported" | "downloaded") {
+            if matches!(
+                next.status.as_str(),
+                "available" | "not-available" | "error" | "unsupported" | "downloaded"
+            ) {
                 inner.in_flight = false;
             }
         }
@@ -171,7 +333,7 @@ impl UpdaterState {
         public
     }
 
-    pub async fn check_and_download(&self, app: AppHandle) -> UpdateState {
+    pub async fn check_only(&self, app: AppHandle) -> UpdateState {
         {
             let mut inner = self.inner.lock().await;
             if inner.in_flight {
@@ -179,46 +341,26 @@ impl UpdaterState {
             }
             inner.in_flight = true;
         }
-        let current_version = env!("CARGO_PKG_VERSION");
+        let current_version = env!("CARGO_PKG_VERSION").to_string();
         self.set_state(
             &app,
             UpdateStateRaw {
                 status: "checking".to_string(),
+                current_version: Some(current_version.clone()),
                 ..Default::default()
             },
         )
         .await;
 
-        let client = reqwest::Client::builder()
-            .user_agent(format!("Mojian/{current_version}"))
-            .connect_timeout(Duration::from_secs(12))
-            .timeout(Duration::from_secs(300))
-            .build();
-
-        let client = match client {
+        let client = match build_http_client(&current_version) {
             Ok(c) => c,
-            Err(e) => {
-                return self
-                    .set_state(
-                        &app,
-                        UpdateStateRaw {
-                            status: "error".to_string(),
-                            error: Some(format!("初始化更新客户端失败：{e}")),
-                            ..Default::default()
-                        },
-                    )
-                    .await;
-            }
-        };
-
-        let (remote_version, asset_opt) = match resolve_latest_release(&client).await {
-            Ok(result) => result,
             Err(err_msg) => {
                 return self
                     .set_state(
                         &app,
                         UpdateStateRaw {
                             status: "error".to_string(),
+                            current_version: Some(current_version),
                             error: Some(err_msg),
                             ..Default::default()
                         },
@@ -227,52 +369,197 @@ impl UpdaterState {
             }
         };
 
-        if !is_newer_version(&remote_version, current_version) {
+        let meta = match resolve_latest_release(&client).await {
+            Ok(result) => result,
+            Err(err_msg) => {
+                return self
+                    .set_state(
+                        &app,
+                        UpdateStateRaw {
+                            status: "error".to_string(),
+                            current_version: Some(current_version),
+                            error: Some(err_msg),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            }
+        };
+
+        if !is_newer_version(&meta.version, &current_version) {
+            {
+                let mut inner = self.inner.lock().await;
+                inner.pending_download = None;
+            }
             return self
                 .set_state(
                     &app,
                     UpdateStateRaw {
                         status: "not-available".to_string(),
-                        version: Some(remote_version),
-                        ..Default::default()
+                        current_version: Some(current_version),
+                        version: Some(meta.version),
+                        notes: meta.notes,
+                        published_at: meta.published_at,
+                        release_url: meta.release_url,
+                        percent: None,
+                        error: None,
                     },
                 )
                 .await;
         }
 
-        let Some((asset_name, download_url)) = asset_opt else {
+        let Some((asset_name, download_url)) = meta.asset else {
             return self
                 .set_state(
                     &app,
                     UpdateStateRaw {
                         status: "error".to_string(),
-                        version: Some(remote_version),
+                        current_version: Some(current_version),
+                        version: Some(meta.version),
+                        notes: meta.notes,
+                        published_at: meta.published_at,
+                        release_url: meta.release_url,
+                        percent: None,
                         error: Some("发现新版本，但未找到当前平台的安装包".to_string()),
-                        ..Default::default()
                     },
                 )
                 .await;
         };
 
-        let available_state = self
+        let already_downloaded = {
+            let inner = self.inner.lock().await;
+            inner.downloaded_version.as_deref() == Some(meta.version.as_str())
+                && inner.downloaded_path.as_ref().is_some_and(|path| path.is_file())
+        };
+
+        if already_downloaded {
+            return self
+                .set_state(
+                    &app,
+                    UpdateStateRaw {
+                        status: "downloaded".to_string(),
+                        current_version: Some(current_version),
+                        version: Some(meta.version),
+                        notes: meta.notes,
+                        published_at: meta.published_at,
+                        release_url: meta.release_url,
+                        percent: Some(100.0),
+                        error: None,
+                    },
+                )
+                .await;
+        }
+
+        {
+            let mut inner = self.inner.lock().await;
+            inner.pending_download = Some(PendingDownload {
+                version: meta.version.clone(),
+                asset_name,
+                download_url,
+                notes: meta.notes.clone(),
+                published_at: meta.published_at.clone(),
+                release_url: meta.release_url.clone(),
+            });
+        }
+
+        self.set_state(
+            &app,
+            UpdateStateRaw {
+                status: "available".to_string(),
+                current_version: Some(current_version),
+                version: Some(meta.version),
+                notes: meta.notes,
+                published_at: meta.published_at,
+                release_url: meta.release_url,
+                percent: None,
+                error: None,
+            },
+        )
+        .await
+    }
+
+    pub async fn start_download(&self, app: AppHandle) -> UpdateState {
+        let pending = {
+            let mut inner = self.inner.lock().await;
+            if inner.in_flight {
+                return inner.state.clone().into();
+            }
+            if inner.state.status == "downloaded"
+                && inner.downloaded_path.as_ref().is_some_and(|path| path.is_file())
+            {
+                return inner.state.clone().into();
+            }
+            let Some(pending) = inner.pending_download.clone() else {
+                drop(inner);
+                let checked = self.check_only(app.clone()).await;
+                if checked.status != "available" {
+                    return checked;
+                }
+                let retry_pending = {
+                    let mut inner2 = self.inner.lock().await;
+                    let pending2 = inner2.pending_download.clone();
+                    if pending2.is_some() {
+                        inner2.in_flight = true;
+                    }
+                    pending2
+                };
+                return match retry_pending {
+                    Some(item) => self.spawn_download(app, item).await,
+                    None => self.get_state().await,
+                };
+            };
+            inner.in_flight = true;
+            pending
+        };
+
+        self.spawn_download(app, pending).await
+    }
+
+    async fn spawn_download(&self, app: AppHandle, pending: PendingDownload) -> UpdateState {
+        let current_version = env!("CARGO_PKG_VERSION").to_string();
+        let client = match build_http_client(&current_version) {
+            Ok(c) => c,
+            Err(err_msg) => {
+                return self
+                    .set_state(
+                        &app,
+                        UpdateStateRaw {
+                            status: "error".to_string(),
+                            current_version: Some(current_version),
+                            version: Some(pending.version),
+                            notes: pending.notes,
+                            published_at: pending.published_at,
+                            release_url: pending.release_url,
+                            percent: None,
+                            error: Some(err_msg),
+                        },
+                    )
+                    .await;
+            }
+        };
+
+        let downloading_state = self
             .set_state(
                 &app,
                 UpdateStateRaw {
-                    status: "available".to_string(),
-                    version: Some(remote_version.clone()),
-                    ..Default::default()
+                    status: "downloading".to_string(),
+                    current_version: Some(current_version.clone()),
+                    version: Some(pending.version.clone()),
+                    notes: pending.notes.clone(),
+                    published_at: pending.published_at.clone(),
+                    release_url: pending.release_url.clone(),
+                    percent: Some(0.0),
+                    error: None,
                 },
             )
             .await;
 
         let updater = self.clone();
         let app_clone = app.clone();
-        let version_clone = remote_version.clone();
 
         tokio::spawn(async move {
-            let target_path = std::env::temp_dir().join(&asset_name);
-            let dl_res = client.get(&download_url).send().await;
-            let res = match dl_res {
+            let target_path = std::env::temp_dir().join(&pending.asset_name);
+            let res = match client.get(&pending.download_url).send().await {
                 Ok(r) if r.status().is_success() => r,
                 Ok(r) => {
                     updater
@@ -280,9 +567,13 @@ impl UpdaterState {
                             &app_clone,
                             UpdateStateRaw {
                                 status: "error".to_string(),
-                                version: Some(version_clone),
+                                current_version: Some(current_version),
+                                version: Some(pending.version),
+                                notes: pending.notes,
+                                published_at: pending.published_at,
+                                release_url: pending.release_url,
+                                percent: None,
                                 error: Some(format!("下载安装包失败：HTTP {}", r.status())),
-                                ..Default::default()
                             },
                         )
                         .await;
@@ -294,9 +585,13 @@ impl UpdaterState {
                             &app_clone,
                             UpdateStateRaw {
                                 status: "error".to_string(),
-                                version: Some(version_clone),
+                                current_version: Some(current_version),
+                                version: Some(pending.version),
+                                notes: pending.notes,
+                                published_at: pending.published_at,
+                                release_url: pending.release_url,
+                                percent: None,
                                 error: Some(format!("下载安装包失败：{e}")),
-                                ..Default::default()
                             },
                         )
                         .await;
@@ -313,9 +608,13 @@ impl UpdaterState {
                             &app_clone,
                             UpdateStateRaw {
                                 status: "error".to_string(),
-                                version: Some(version_clone),
+                                current_version: Some(current_version),
+                                version: Some(pending.version),
+                                notes: pending.notes,
+                                published_at: pending.published_at,
+                                release_url: pending.release_url,
+                                percent: None,
                                 error: Some(format!("创建临时安装包失败：{e}")),
-                                ..Default::default()
                             },
                         )
                         .await;
@@ -327,18 +626,6 @@ impl UpdaterState {
             let mut downloaded: u64 = 0;
             let mut last_percent: f64 = -1.0;
 
-            updater
-                .set_state(
-                    &app_clone,
-                    UpdateStateRaw {
-                        status: "downloading".to_string(),
-                        version: Some(version_clone.clone()),
-                        percent: Some(0.0),
-                        error: None,
-                    },
-                )
-                .await;
-
             while let Some(chunk) = stream.next().await {
                 match chunk {
                     Ok(bytes) => {
@@ -348,9 +635,13 @@ impl UpdaterState {
                                     &app_clone,
                                     UpdateStateRaw {
                                         status: "error".to_string(),
-                                        version: Some(version_clone),
+                                        current_version: Some(current_version),
+                                        version: Some(pending.version),
+                                        notes: pending.notes,
+                                        published_at: pending.published_at,
+                                        release_url: pending.release_url,
+                                        percent: None,
                                         error: Some(format!("写入安装包失败：{e}")),
-                                        ..Default::default()
                                     },
                                 )
                                 .await;
@@ -366,7 +657,11 @@ impl UpdaterState {
                                         &app_clone,
                                         UpdateStateRaw {
                                             status: "downloading".to_string(),
-                                            version: Some(version_clone.clone()),
+                                            current_version: Some(current_version.clone()),
+                                            version: Some(pending.version.clone()),
+                                            notes: pending.notes.clone(),
+                                            published_at: pending.published_at.clone(),
+                                            release_url: pending.release_url.clone(),
                                             percent: Some(pct),
                                             error: None,
                                         },
@@ -381,9 +676,13 @@ impl UpdaterState {
                                 &app_clone,
                                 UpdateStateRaw {
                                     status: "error".to_string(),
-                                    version: Some(version_clone),
+                                    current_version: Some(current_version),
+                                    version: Some(pending.version),
+                                    notes: pending.notes,
+                                    published_at: pending.published_at,
+                                    release_url: pending.release_url,
+                                    percent: None,
                                     error: Some(format!("下载中断：{e}")),
-                                    ..Default::default()
                                 },
                             )
                             .await;
@@ -396,6 +695,7 @@ impl UpdaterState {
             {
                 let mut inner = updater.inner.lock().await;
                 inner.downloaded_path = Some(target_path);
+                inner.downloaded_version = Some(pending.version.clone());
                 inner.in_flight = false;
             }
             updater
@@ -403,7 +703,11 @@ impl UpdaterState {
                     &app_clone,
                     UpdateStateRaw {
                         status: "downloaded".to_string(),
-                        version: Some(version_clone),
+                        current_version: Some(current_version),
+                        version: Some(pending.version),
+                        notes: pending.notes,
+                        published_at: pending.published_at,
+                        release_url: pending.release_url,
                         percent: Some(100.0),
                         error: None,
                     },
@@ -411,7 +715,7 @@ impl UpdaterState {
                 .await;
         });
 
-        available_state
+        downloading_state
     }
 
     pub async fn install(&self, app: &AppHandle) -> Result<(), String> {
@@ -425,9 +729,7 @@ impl UpdaterState {
 
         #[cfg(target_os = "windows")]
         {
-            std::process::Command::new(&path)
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            launch_windows_installer(&path)?;
             app.exit(0);
         }
         #[cfg(target_os = "macos")]
@@ -501,5 +803,22 @@ mod tests {
         } else {
             assert!(fallback.is_none());
         }
+    }
+
+    #[test]
+    fn extracts_release_notes_from_github_release_html() {
+        let html = r#"
+          <div data-pjax="true" data-test-selector="body-content" class="markdown-body my-3">
+            <h3>更新内容</h3>
+            <ul>
+              <li>新增右侧只读文件预览抽屉 &amp; HTML 支持</li>
+              <li>优化 Windows 安装向导页面</li>
+            </ul>
+          </div>
+        "#;
+        let notes = extract_release_notes_from_html(html).expect("notes should be extracted");
+        assert!(notes.contains("### 更新内容"));
+        assert!(notes.contains("- 新增右侧只读文件预览抽屉 & HTML 支持"));
+        assert!(notes.contains("- 优化 Windows 安装向导页面"));
     }
 }

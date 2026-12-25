@@ -284,8 +284,16 @@ export type UpdateState = {
     | 'downloaded'
     | 'error'
     | 'unsupported'
-  /** 新版本号（available / downloading / downloaded 时存在） */
+  /** 当前安装版本号 */
+  currentVersion?: string
+  /** 新版本号（available / not-available / downloading / downloaded 时存在） */
   version?: string
+  /** 更新说明（GitHub Release Markdown 正文） */
+  notes?: string
+  /** 发布时间（ISO 字符串） */
+  publishedAt?: string
+  /** GitHub Release 页面 URL */
+  releaseUrl?: string
   /** 下载进度百分比（downloading 时存在） */
   percent?: number
   /** 失败原因（error 时存在） */
@@ -340,6 +348,7 @@ export type DesktopBridge = {
   executeCode: (request: ExecutionRequest) => Promise<ExecutionResult>
   cancelExecution: (executionId: string) => Promise<boolean>
   checkForUpdates: () => Promise<UpdateState>
+  downloadUpdate: () => Promise<UpdateState>
   installUpdate: () => Promise<void>
   getUpdateState: () => Promise<UpdateState>
   onUpdateState: (callback: (state: UpdateState) => void) => () => void
