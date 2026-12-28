@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Code2, Copy, ExternalLink, Eye, FileQuestion, FolderOpen, X } from 'lucide-react'
+import { Code2, Copy, ExternalLink, Eye, FileQuestion, FolderOpen, Link2, MapPin, X } from 'lucide-react'
 import {
+  formatLineRangeLabel,
   getFileName,
   getPreviewBadgeLabel,
   isSvgPath,
   type DocumentKind,
+  type LineRange,
 } from '@shared/document-kind'
 import { SourceCodeEditor, type SourceEditorHandle } from '@renderer/components/SourceCodeEditor'
 import { toLocalAssetUrl } from '@renderer/utils/markdown'
@@ -15,13 +17,14 @@ export type PreviewDrawerDocument = {
   content: string
   loading: boolean
   error: string
-  targetLine?: number | null
+  lineRange?: LineRange | null
 }
 
 type FilePreviewDrawerProps = {
   document: PreviewDrawerDocument
   onClose: () => void
   onNotice: (message: string) => void
+  onCiteLines?: (filePath: string, range: LineRange) => void
 }
 
 const NOOP = () => undefined
@@ -39,30 +42,33 @@ function buildHtmlPreviewSrcDoc(html: string, filePath: string): string {
   return `${baseTag}${html}`
 }
 
-export function FilePreviewDrawer({ document: doc, onClose, onNotice }: FilePreviewDrawerProps) {
+export function FilePreviewDrawer({ document: doc, onClose, onNotice, onCiteLines }: FilePreviewDrawerProps) {
   const codeEditorRef = useRef<SourceEditorHandle>(null)
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview')
   const [imageZoom, setImageZoom] = useState(1)
+  const [selectedRange, setSelectedRange] = useState<LineRange | null>(null)
 
   const fileName = getFileName(doc.path)
   const badgeLabel = getPreviewBadgeLabel(doc.kind, doc.path)
   const isSvg = doc.kind === 'image' && isSvgPath(doc.path)
   const canToggleSource = doc.kind === 'html' || isSvg
   const showingSource = doc.kind === 'code' || (canToggleSource && viewMode === 'source')
-  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+  const activeCiteRange = selectedRange ?? doc.lineRange ?? { startLine: 1, endLine: 1 }
 
   useEffect(() => {
     setViewMode('preview')
     setImageZoom(1)
+    setSelectedRange(null)
   }, [doc.path])
 
   useEffect(() => {
-    if (doc.loading || !doc.targetLine || !showingSource) return
+    if (doc.loading || !doc.lineRange || !showingSource) return
+    const range = doc.lineRange
     const frame = window.requestAnimationFrame(() => {
-      codeEditorRef.current?.selectLine(doc.targetLine!)
+      codeEditorRef.current?.scrollToLineRange(range)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [doc.loading, doc.path, doc.targetLine, showingSource])
+  }, [doc.loading, doc.path, doc.lineRange, showingSource])
 
   const handleCopyContent = () => {
     void navigator.clipboard.writeText(doc.content)
@@ -88,9 +94,31 @@ export function FilePreviewDrawer({ document: doc, onClose, onNotice }: FilePrev
         <div className="file-preview-title-group">
           <strong className="file-preview-name" title={doc.path}>{fileName}</strong>
           <span className="file-preview-badge">{badgeLabel}</span>
+          {doc.lineRange && showingSource && (
+            <button
+              type="button"
+              className="file-preview-line-pill"
+              title="定位到引用行"
+              onClick={() => codeEditorRef.current?.scrollToLineRange(doc.lineRange!)}
+            >
+              <MapPin size={11} aria-hidden="true" />
+              <span>{formatLineRangeLabel(doc.lineRange)}</span>
+            </button>
+          )}
           <span className="file-preview-readonly">只读</span>
         </div>
         <div className="file-preview-actions">
+          {showingSource && onCiteLines && !doc.loading && !doc.error && (
+            <button
+              type="button"
+              className="file-preview-btn"
+              onClick={() => onCiteLines(doc.path, activeCiteRange)}
+              title={`将 ${formatLineRangeLabel(activeCiteRange)} 插入当前文档`}
+            >
+              <Link2 size={14} aria-hidden="true" />
+              <span>引用行</span>
+            </button>
+          )}
           {canToggleSource && !doc.loading && !doc.error && (
             <button
               type="button"
@@ -179,16 +207,18 @@ export function FilePreviewDrawer({ document: doc, onClose, onNotice }: FilePrev
               value={doc.content}
               filePath={doc.path}
               readOnly
+              highlightLines={doc.lineRange ?? null}
               ariaLabel={`只读预览：${fileName}`}
               onChange={NOOP}
               onCursorChange={NOOP}
+              onSelectionLineRangeChange={setSelectedRange}
             />
           </div>
         ) : doc.kind === 'image' ? (
           <div className="file-preview-image-stage">
             <img
               className="file-preview-image"
-              src={isSvg && !isTauri && doc.content ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(doc.content)}` : toLocalAssetUrl(doc.path)}
+              src={isSvg && typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window) && doc.content ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(doc.content)}` : toLocalAssetUrl(doc.path)}
               alt={fileName}
               style={{ transform: `scale(${imageZoom})` }}
             />

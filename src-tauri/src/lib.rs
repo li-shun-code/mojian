@@ -109,7 +109,7 @@ use types::{
     AppSettings, DocumentThemeSummary, DocumentVersion,
     DocumentVersionSummary, EnvStatus, ExecutionRequest, ExecutionResult, FileNode,
     ImportedDocumentTheme, OpenedDocument, RecoverySnapshot, TextSearchOptions, UpdateState,
-    WorkspaceImageAsset, WorkspaceSearchResponse, WorkspaceSelection,
+    WorkspaceFileEntry, WorkspaceImageAsset, WorkspaceSearchResponse, WorkspaceSelection,
 };
 
 #[tauri::command]
@@ -266,6 +266,13 @@ async fn list_workspace(root: String) -> Vec<FileNode> {
 #[tauri::command]
 fn list_workspace_assets(root: String) -> Result<Vec<WorkspaceImageAsset>, String> {
     workspace::list_workspace_assets(Path::new(&root))
+}
+
+#[tauri::command]
+async fn list_workspace_files(root: String) -> Result<Vec<WorkspaceFileEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || workspace::list_workspace_all_files(Path::new(&root)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -705,6 +712,7 @@ pub fn run() {
             watch_document_path,
             list_workspace,
             list_workspace_assets,
+            list_workspace_files,
             search_workspace,
             open_default_apps_settings,
             read_markdown,

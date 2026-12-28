@@ -21,6 +21,14 @@ pub struct WorkspaceImageAsset {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileEntry {
+    pub name: String,
+    pub path: String,
+    pub relative_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenedDocument {
     pub path: String,
     pub content: String,

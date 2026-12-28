@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   classifyDocumentKind,
+  formatLineRangeLabel,
+  formatLineRangeTag,
   getPreviewBadgeLabel,
   parseLineAnchor,
+  parseLineRange,
   shouldReadTextContent,
+  splitFileReferenceTarget,
+  toRelativeReferencePath,
 } from '../src/shared/document-kind'
 
 describe('document-kind classification', () => {
@@ -32,7 +37,7 @@ describe('document-kind classification', () => {
     expect(shouldReadTextContent('unsupported', 'a.zip')).toBe(false)
   })
 
-  it('returns clear preview badge labels and parses line anchors', () => {
+  it('returns clear preview badge labels and parses line ranges', () => {
     expect(getPreviewBadgeLabel('code', 'tool_capabilities.py')).toBe('Python')
     expect(getPreviewBadgeLabel('code', 'AiTutorPanel.tsx')).toBe('TSX')
     expect(getPreviewBadgeLabel('html', 'system-context.html')).toBe('HTML')
@@ -46,5 +51,37 @@ describe('document-kind classification', () => {
     expect(parseLineAnchor('15')).toBe(15)
     expect(parseLineAnchor('section-heading')).toBeNull()
     expect(parseLineAnchor(undefined)).toBeNull()
+
+    expect(parseLineRange('L10-L25')).toEqual({ startLine: 10, endLine: 25 })
+    expect(parseLineRange('L10-5')).toEqual({ startLine: 10, endLine: 10 })
+    expect(formatLineRangeTag({ startLine: 10, endLine: 25 })).toBe('L10-L25')
+    expect(formatLineRangeTag({ startLine: 7, endLine: 7 })).toBe('L7')
+    expect(formatLineRangeLabel({ startLine: 10, endLine: 25 })).toBe('第 10-25 行')
+  })
+
+  it('splits hash and colon file references and computes relative paths', () => {
+    expect(splitFileReferenceTarget('src/order.py#L42-L58')).toEqual({
+      targetPath: 'src/order.py',
+      anchorPart: 'L42-L58',
+      lineRange: { startLine: 42, endLine: 58 },
+    })
+    expect(splitFileReferenceTarget('src/order.py:42')).toEqual({
+      targetPath: 'src/order.py',
+      anchorPart: 'L42',
+      lineRange: { startLine: 42, endLine: 42 },
+    })
+    expect(splitFileReferenceTarget('C:/repo/src/order.py:12-20')).toEqual({
+      targetPath: 'C:/repo/src/order.py',
+      anchorPart: 'L12-L20',
+      lineRange: { startLine: 12, endLine: 20 },
+    })
+    expect(splitFileReferenceTarget('C:/repo/src/order.py')).toEqual({
+      targetPath: 'C:/repo/src/order.py',
+      anchorPart: '',
+      lineRange: null,
+    })
+
+    expect(toRelativeReferencePath('C:\\repo\\docs', 'C:\\repo\\src\\order.py')).toBe('../src/order.py')
+    expect(toRelativeReferencePath('C:/repo', 'C:/repo/src/order.py')).toBe('src/order.py')
   })
 })

@@ -21,7 +21,17 @@ import {
   X,
 } from 'lucide-react'
 import type { FileNode, MenuCommand, MarkdownMode, OpenedDocument, RecoverySnapshot, UpdateState, WorkspaceImageAsset, WorkspaceImageAssetUsage, WorkspaceMarkdownContent, WorkspaceSearchResponse, WorkspaceSelection } from '@shared/types'
-import { classifyDocumentKind, parseLineAnchor, shouldReadTextContent } from '@shared/document-kind'
+import {
+  classifyDocumentKind,
+  formatLineRangeLabel,
+  formatLineRangeTag,
+  getFileName,
+  getPreviewBadgeLabel,
+  shouldReadTextContent,
+  splitFileReferenceTarget,
+  toRelativeReferencePath,
+  type LineRange,
+} from '@shared/document-kind'
 import { FileTree } from '@renderer/components/FileTree'
 import { WorkspaceAssets } from '@renderer/components/WorkspaceAssets'
 import { IconButton } from '@renderer/components/IconButton'
@@ -33,6 +43,7 @@ import { CodeRunnerDialog } from '@renderer/components/CodeRunnerDialog'
 import { VersionHistoryModal } from '@renderer/components/VersionHistoryModal'
 import { ContextMenu, type ContextMenuItem } from '@renderer/components/ContextMenu'
 import { FilePreviewDrawer, type PreviewDrawerDocument } from '@renderer/components/FilePreviewDrawer'
+import { CodeReferenceModal } from '@renderer/components/CodeReferenceModal'
 import { UpdateModal } from '@renderer/components/UpdateModal'
 import {
   buildExportHtml,
@@ -181,6 +192,21 @@ export function App() {
   const [previewZoom, setPreviewZoom] = useState(1)
   const [previewDrawer, setPreviewDrawer] = useState<PreviewDrawerDocument | null>(null)
   const previewDrawerRequestIdRef = useRef(0)
+  const [codeRefModalOpen, setCodeRefModalOpen] = useState(false)
+  const [linkHoverPreview, setLinkHoverPreview] = useState<{
+    path: string
+    fileName: string
+    badge: string
+    lineRange: LineRange | null
+    startNumber: number
+    lines: string[]
+    x: number
+    y: number
+  } | null>(null)
+  const snippetCacheRef = useRef<Map<string, string[]>>(new Map())
+  const hoverShowTimerRef = useRef<number | null>(null)
+  const hoverHideTimerRef = useRef<number | null>(null)
+  const hoverRequestIdRef = useRef(0)
   const [recoveryBanner, setRecoveryBanner] = useState<{ path: string; snapshot: RecoverySnapshot } | null>(null)
   const [externalChangeBanner, setExternalChangeBanner] = useState<{ path: string; newContent: string } | null>(null)
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
@@ -581,7 +607,7 @@ export function App() {
 
   const openPreviewDrawer = useCallback(async (
     filePath: string,
-    targetLine: number | null = null,
+    lineRange: LineRange | null = null,
     contentOverride?: string,
   ) => {
     const kind = classifyDocumentKind(filePath)
@@ -595,7 +621,7 @@ export function App() {
         content: '',
         loading: false,
         error: '',
-        targetLine,
+        lineRange,
       })
       return
     }
@@ -606,7 +632,7 @@ export function App() {
         content: contentOverride,
         loading: false,
         error: '',
-        targetLine,
+        lineRange,
       })
       return
     }
@@ -616,18 +642,19 @@ export function App() {
       content: '',
       loading: true,
       error: '',
-      targetLine,
+      lineRange,
     })
     try {
       const content = await window.desktop.readMarkdown(filePath)
       if (previewDrawerRequestIdRef.current !== requestId) return
+      snippetCacheRef.current.set(filePath, content.replace(/\r\n/g, '\n').split('\n'))
       setPreviewDrawer({
         path: filePath,
         kind,
         content,
         loading: false,
         error: '',
-        targetLine,
+        lineRange,
       })
     } catch (error) {
       if (previewDrawerRequestIdRef.current !== requestId) return
@@ -637,7 +664,7 @@ export function App() {
         content: '',
         loading: false,
         error: error instanceof Error ? error.message : '读取文件失败',
-        targetLine,
+        lineRange,
       })
     }
   }, [])
@@ -1169,9 +1196,9 @@ export function App() {
       return
     }
 
-    // 3. 关联文档或外部可预览文件跳转
-    const [pathPart, anchorPart] = href.split('#')
-    const targetRelativePath = decodeURIComponent(pathPart).trim()
+    // 3. 关联文档或外部可预览文件跳转（支持 #L10-L20 与 :10-20 行号）
+    setLinkHoverPreview(null)
+    const { targetPath: targetRelativePath, anchorPart, lineRange } = splitFileReferenceTarget(href)
     if (!targetRelativePath) return
 
     const currentDir = activePath ? activePath.replace(/[\\/][^\\/]+$/, '') : (workspaceRoot || '')
@@ -1183,17 +1210,16 @@ export function App() {
 
     const targetKind = classifyDocumentKind(fullPath)
     if (targetKind !== 'markdown') {
-      const targetLine = parseLineAnchor(anchorPart)
-      await openPreviewDrawer(fullPath, targetLine)
+      await openPreviewDrawer(fullPath, lineRange)
       const fileName = fullPath.split(/[\\/]/).pop() || targetRelativePath
-      showNotice(`已在右侧只读预览：${fileName}`)
+      showNotice(lineRange ? `已在右侧定位：${fileName} (${formatLineRangeLabel(lineRange)})` : `已在右侧只读预览：${fileName}`)
       return
     }
 
     try {
       await openDocument(fullPath)
       if (anchorPart) {
-        const anchor = decodeURIComponent(anchorPart).trim().toLowerCase()
+        const anchor = anchorPart.toLowerCase()
         window.setTimeout(() => {
           const editorDom = document.querySelector('.tiptap-editor')
           const headings = editorDom?.querySelectorAll('h1, h2, h3, h4, h5, h6')
@@ -1213,6 +1239,97 @@ export function App() {
       showNotice(err instanceof Error ? err.message : '打开关联文档失败')
     }
   }, [activePath, handleOutlineSelect, openDocument, openPreviewDrawer, outline, showNotice, workspaceRoot])
+
+  const clearHoverTimers = useCallback(() => {
+    if (hoverShowTimerRef.current !== null) {
+      window.clearTimeout(hoverShowTimerRef.current)
+      hoverShowTimerRef.current = null
+    }
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current)
+      hoverHideTimerRef.current = null
+    }
+  }, [])
+
+  const scheduleHideHoverPreview = useCallback(() => {
+    if (hoverShowTimerRef.current !== null) {
+      window.clearTimeout(hoverShowTimerRef.current)
+      hoverShowTimerRef.current = null
+    }
+    if (hoverHideTimerRef.current !== null) window.clearTimeout(hoverHideTimerRef.current)
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      hoverHideTimerRef.current = null
+      setLinkHoverPreview(null)
+    }, 180)
+  }, [])
+
+  const handleHoverLink = useCallback((info: { href: string; x: number; y: number } | null) => {
+    if (!info) {
+      scheduleHideHoverPreview()
+      return
+    }
+    const href = info.href.trim()
+    if (!href || /^(?:https?:|mailto:|tel:)/i.test(href) || href.startsWith('#')) {
+      scheduleHideHoverPreview()
+      return
+    }
+    clearHoverTimers()
+    const requestId = ++hoverRequestIdRef.current
+    hoverShowTimerRef.current = window.setTimeout(() => {
+      hoverShowTimerRef.current = null
+      void (async () => {
+        const { targetPath, lineRange } = splitFileReferenceTarget(href)
+        if (!targetPath) return
+        const currentDir = activePath ? activePath.replace(/[\\/][^\\/]+$/, '') : (workspaceRoot || '')
+        const fullPath = await window.desktop.resolvePath(currentDir, targetPath)
+        if (!fullPath || hoverRequestIdRef.current !== requestId) return
+        const kind = classifyDocumentKind(fullPath)
+        if (!shouldReadTextContent(kind, fullPath)) return
+
+        let allLines = snippetCacheRef.current.get(fullPath)
+        if (!allLines) {
+          try {
+            const text = await window.desktop.readMarkdown(fullPath)
+            allLines = text.replace(/\r\n/g, '\n').split('\n')
+            snippetCacheRef.current.set(fullPath, allLines)
+          } catch {
+            return
+          }
+        }
+        if (hoverRequestIdRef.current !== requestId || allLines.length === 0) return
+
+        const rangeStart = lineRange ? Math.max(1, Math.min(lineRange.startLine, allLines.length)) : 1
+        const rangeEnd = lineRange ? Math.max(rangeStart, Math.min(lineRange.endLine, allLines.length)) : Math.min(allLines.length, 10)
+        const windowStart = lineRange ? Math.max(1, rangeStart - 2) : 1
+        const windowEnd = Math.min(allLines.length, Math.max(windowStart + 11, Math.min(rangeEnd + 2, windowStart + 17)))
+        const snippetLines = allLines.slice(windowStart - 1, windowEnd)
+        setLinkHoverPreview({
+          path: fullPath,
+          fileName: getFileName(fullPath),
+          badge: getPreviewBadgeLabel(kind, fullPath),
+          lineRange: lineRange ? { startLine: rangeStart, endLine: rangeEnd } : null,
+          startNumber: windowStart,
+          lines: snippetLines,
+          x: Math.max(16, Math.min(window.innerWidth - 500, info.x)),
+          y: Math.max(48, Math.min(window.innerHeight - 280, info.y)),
+        })
+      })()
+    }, 160)
+  }, [activePath, clearHoverTimers, scheduleHideHoverPreview, workspaceRoot])
+
+  const handleInsertCodeReference = useCallback((label: string, href: string) => {
+    editorRef.current?.insertReferenceLink(label, href)
+    showNotice(`已插入引用：${label}`)
+  }, [showNotice])
+
+  const handleCiteLinesFromDrawer = useCallback((targetPath: string, range: LineRange) => {
+    const baseDir = activePath ? activePath.replace(/[\\/][^\\/]+$/, '') : workspaceRoot
+    const rel = toRelativeReferencePath(baseDir, targetPath)
+    const tag = formatLineRangeTag(range)
+    const label = `${getFileName(targetPath)}#${tag}`
+    editorRef.current?.insertReferenceLink(label, `${rel}#${tag}`)
+    showNotice(`已引用到文档：${label}`)
+  }, [activePath, showNotice, workspaceRoot])
 
   const openWelcomeDocument = useCallback(() => {
     const existing = documentTabs.find((tab) => !tab.path && tab.markdown === WELCOME_DOCUMENT_MARKDOWN)
@@ -1579,6 +1696,7 @@ export function App() {
       if (
         event.key === 'Escape' &&
         previewDrawer &&
+        !codeRefModalOpen &&
         !settingsOpen &&
         !updateModalOpen &&
         !versionHistoryOpen &&
@@ -1637,6 +1755,7 @@ export function App() {
         return
       }
 
+      if (key === 'k' && event.altKey && !event.shiftKey) { event.preventDefault(); setCodeRefModalOpen(true); return }
       if (mode !== 'wysiwyg' || isTextField) return
       if (key === '0' && !event.shiftKey && !event.altKey) {
         event.preventDefault()
@@ -1673,7 +1792,7 @@ export function App() {
       window.removeEventListener('keydown', onModeToggle, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, previewDrawer, quickOpenOpen, runnerDialog, saveAs, saveDocument, searchOpen, searchQuery, settingsOpen, shortcutsOpen, toggleMode, toggleSidebar, updateModalOpen, versionHistoryOpen])
+  }, [codeRefModalOpen, handleFind, handleOpenSettings, imagePromptOpen, insertImagePrompt, insertLink, linkPromptOpen, mode, newDocument, openSearch, openWorkspace, openWorkspaceSearch, previewDrawer, quickOpenOpen, runnerDialog, saveAs, saveDocument, searchOpen, searchQuery, settingsOpen, shortcutsOpen, toggleMode, toggleSidebar, updateModalOpen, versionHistoryOpen])
 
   const readingMinutes = Math.max(1, Math.ceil(stats.words / 300))
   const lineCount = useMemo(() => (deferredMarkdown ? deferredMarkdown.split(/\r?\n/).length : 0), [deferredMarkdown])
@@ -2043,6 +2162,8 @@ export function App() {
                 onDropImage={handleDropImage}
                 onOpenPreview={handleOpenPreview}
                 onNavigateLink={handleNavigateLink}
+                onHoverLink={handleHoverLink}
+                onOpenCodeReference={() => setCodeRefModalOpen(true)}
                 onRunCode={handleRunCode}
               />
             </article>
@@ -2127,6 +2248,7 @@ export function App() {
             document={previewDrawer}
             onClose={() => setPreviewDrawer(null)}
             onNotice={showNotice}
+            onCiteLines={handleCiteLinesFromDrawer}
           />
         )}
       </div>
@@ -2476,6 +2598,64 @@ export function App() {
         </div>
       )}
 
+      <CodeReferenceModal
+        open={codeRefModalOpen}
+        workspaceRoot={workspaceRoot}
+        activeDocumentPath={activePath}
+        onInsertReference={handleInsertCodeReference}
+        onClose={() => setCodeRefModalOpen(false)}
+      />
+
+      {linkHoverPreview && (
+        <div
+          className="link-code-preview-popover"
+          role="tooltip"
+          style={{ left: `${linkHoverPreview.x}px`, top: `${linkHoverPreview.y}px` }}
+          onMouseEnter={clearHoverTimers}
+          onMouseLeave={scheduleHideHoverPreview}
+        >
+          <div className="link-code-preview-header">
+            <div className="link-code-preview-title">
+              <strong>{linkHoverPreview.fileName}</strong>
+              <span className="file-preview-badge">{linkHoverPreview.badge}</span>
+              <span className="link-code-preview-range">
+                {linkHoverPreview.lineRange ? formatLineRangeLabel(linkHoverPreview.lineRange) : '文件开头'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="link-code-preview-open"
+              onClick={() => {
+                const target = linkHoverPreview
+                setLinkHoverPreview(null)
+                void openPreviewDrawer(target.path, target.lineRange)
+              }}
+            >
+              在右侧打开
+            </button>
+          </div>
+          <div className="link-code-preview-lines">
+            {linkHoverPreview.lines.map((lineText, idx) => {
+              const lineNo = linkHoverPreview.startNumber + idx
+              const isHighlighted = Boolean(
+                linkHoverPreview.lineRange &&
+                lineNo >= linkHoverPreview.lineRange.startLine &&
+                lineNo <= linkHoverPreview.lineRange.endLine,
+              )
+              return (
+                <div
+                  key={lineNo}
+                  className={`link-code-preview-line${isHighlighted ? ' is-highlighted' : ''}`}
+                >
+                  <span className="link-code-preview-ln">{lineNo}</span>
+                  <span className="link-code-preview-code">{lineText || ' '}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {linkPromptOpen && (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setLinkPromptOpen(false)}>
           <form
@@ -2494,9 +2674,9 @@ export function App() {
             <h3>插入链接</h3>
             <input
               autoFocus
-              type="url"
+              type="text"
               value={linkPromptUrl}
-              placeholder="https://example.com"
+              placeholder="https://example.com 或相对文件路径（如 src/order.py#L42）"
               onChange={(e) => setLinkPromptUrl(e.target.value)}
             />
             <div className="link-prompt-actions">

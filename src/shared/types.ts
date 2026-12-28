@@ -61,6 +61,12 @@ export type WorkspaceSelection = {
   tree: FileNode[]
 }
 
+export type WorkspaceFileEntry = {
+  name: string
+  path: string
+  relativePath: string
+}
+
 export type WorkspaceSearchResult = {
   path: string
   relativePath: string
@@ -307,6 +313,7 @@ export type DesktopBridge = {
   takeStartupDocument: () => Promise<OpenedDocument | null>
   listWorkspace: (root: string) => Promise<FileNode[]>
   listWorkspaceAssets: (root: string) => Promise<WorkspaceImageAsset[]>
+  listWorkspaceFiles: (root: string) => Promise<WorkspaceFileEntry[]>
   searchWorkspace: (root: string, query: string, options: TextSearchOptions) => Promise<WorkspaceSearchResponse>
   openDefaultAppsSettings: () => Promise<boolean>
   readMarkdown: (path: string) => Promise<string>

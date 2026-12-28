@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import type { DesktopBridge, OpenedDocument, WorkspaceImageAssetUsage, FileNode, MenuCommand, UpdateState } from '../../src/shared/types'
+import type { DesktopBridge, OpenedDocument, WorkspaceFileEntry, WorkspaceImageAssetUsage, FileNode, MenuCommand, UpdateState } from '../../src/shared/types'
 
 type RendererOptions = {
   startupDocument?: OpenedDocument | null
@@ -83,6 +83,31 @@ function installRendererBridge(options: RendererOptions): void {
     },
     listWorkspace: async () => workspaceTree,
     listWorkspaceAssets: async () => workspaceAssets,
+    listWorkspaceFiles: async (root) => {
+      const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '')
+      const prefix = `${normalizedRoot}/`
+      const seen = new Map<string, WorkspaceFileEntry>()
+      const addPath = (filePath: string) => {
+        const normalized = filePath.replace(/\\/g, '/')
+        const rel = normalized.toLowerCase().startsWith(prefix.toLowerCase())
+          ? normalized.slice(prefix.length)
+          : (normalized.split('/').pop() ?? normalized)
+        seen.set(normalized, {
+          name: normalized.split('/').pop() ?? normalized,
+          path: filePath,
+          relativePath: rel,
+        })
+      }
+      Object.keys(files).forEach(addPath)
+      const walk = (nodes: FileNode[]) => {
+        for (const node of nodes) {
+          if (node.kind === 'file') addPath(node.path)
+          if (node.children) walk(node.children)
+        }
+      }
+      walk(workspaceTree)
+      return Array.from(seen.values()).sort((a, b) => a.relativePath.localeCompare(b.relativePath))
+    },
     searchWorkspace: async () => ({ results: [], total: 0, truncated: false }),
     openDefaultAppsSettings: async () => true,
     readMarkdown: async (path) => {
@@ -113,7 +138,24 @@ function installRendererBridge(options: RendererOptions): void {
     learnWritingMemory: async () => '',
     startAiRequest: async (request) => request.requestId,
     cancelAiRequest: async () => undefined,
-    resolvePath: async (baseDir, targetPath) => `${baseDir.replace(/[\\/]$/, '')}/${targetPath}`,
+    resolvePath: async (baseDir, targetPath) => {
+      const normalizedTarget = targetPath.replace(/\\/g, '/')
+      const raw = /^[a-z]:\//i.test(normalizedTarget) || normalizedTarget.startsWith('/')
+        ? normalizedTarget
+        : `${baseDir.replace(/\\/g, '/').replace(/\/+$/, '')}/${normalizedTarget}`
+      const segments: string[] = []
+      for (const part of raw.split('/')) {
+        if (!part || part === '.') continue
+        if (part === '..') {
+          if (segments.length > 1 || (segments.length === 1 && !/^[a-z]:$/i.test(segments[0]))) {
+            segments.pop()
+          }
+          continue
+        }
+        segments.push(part)
+      }
+      return raw.startsWith('/') ? `/${segments.join('/')}` : segments.join('/')
+    },
     openExternal: async () => true,
     showInFolder: async () => undefined,
     renameFile: async (oldPath, newName) => oldPath.replace(/[^/\\]+$/, newName),

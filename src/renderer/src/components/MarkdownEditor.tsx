@@ -203,6 +203,7 @@ export type EditorCommands = {
   increaseHeadingLevel: () => void
   decreaseHeadingLevel: () => void
   setLink: (url: string) => void
+  insertReferenceLink: (label: string, href: string) => void
   insertTable: () => void
   toggleBulletList: () => void
   toggleOrderedList: () => void
@@ -252,6 +253,8 @@ type MarkdownEditorProps = {
   onDropImage: (sourcePath: string) => void
   onOpenPreview: (preview: EditorPreview) => void
   onNavigateLink?: (href: string) => void
+  onHoverLink?: (info: { href: string; x: number; y: number } | null) => void
+  onOpenCodeReference?: () => void
   onRunCode?: (language: string, code: string, workingDirectory?: string) => void
 }
 
@@ -614,6 +617,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     onDropImage,
     onOpenPreview,
     onNavigateLink,
+    onHoverLink,
+    onOpenCodeReference,
     onRunCode,
   },
   ref,
@@ -646,6 +651,9 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   const onDropImageRef = useRef(onDropImage)
   const onOpenPreviewRef = useRef(onOpenPreview)
   const onNavigateLinkRef = useRef(onNavigateLink)
+  const onHoverLinkRef = useRef(onHoverLink)
+  const onOpenCodeReferenceRef = useRef(onOpenCodeReference)
+  const hoveredAnchorRef = useRef<HTMLAnchorElement | null>(null)
   const onRunCodeRef = useRef(onRunCode)
   const documentBaseDir = getDocumentBaseDirectory(documentPath ?? '', workspaceRoot)
   const workspaceRootRef = useRef(workspaceRoot)
@@ -658,6 +666,8 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
   onDropImageRef.current = onDropImage
   onOpenPreviewRef.current = onOpenPreview
   onNavigateLinkRef.current = onNavigateLink
+  onHoverLinkRef.current = onHoverLink
+  onOpenCodeReferenceRef.current = onOpenCodeReference
   onRunCodeRef.current = onRunCode
   workspaceRootRef.current = workspaceRoot
   documentBaseDirRef.current = documentBaseDir
@@ -974,6 +984,32 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
             return true
           }
 
+          return false
+        },
+        mouseover: (_view, event) => {
+          const target = event.target
+          if (!(target instanceof Element)) return false
+          const link = target.closest('a')
+          if (!(link instanceof HTMLAnchorElement)) return false
+          if (hoveredAnchorRef.current === link) return false
+          hoveredAnchorRef.current = link
+          const href = link.getAttribute('href')
+          if (!href) return false
+          const rect = link.getBoundingClientRect()
+          onHoverLinkRef.current?.({
+            href,
+            x: rect.left,
+            y: rect.bottom + 6,
+          })
+          return false
+        },
+        mouseout: (_view, event) => {
+          const anchor = hoveredAnchorRef.current
+          if (!anchor) return false
+          const related = event.relatedTarget
+          if (related instanceof Node && anchor.contains(related)) return false
+          hoveredAnchorRef.current = null
+          onHoverLinkRef.current?.(null)
           return false
         },
         contextmenu: (view, event) => {
@@ -1348,6 +1384,16 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
     { id: 'quote', label: '引用块', hint: '>', keywords: 'quote blockquote 引用', icon: Quote, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
     { id: 'callout', label: '提示块 (Note)', hint: '[!NOTE]', keywords: 'alert callout note tip warning 提示', icon: Info, run: (ed) => ed.chain().focus().insertContent('> [!NOTE]\n> 在此输入提示内容', { contentType: 'markdown' }).run() },
     { id: 'code', label: '代码块', hint: '```', keywords: 'code block 代码', icon: Code, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
+    {
+      id: 'code-ref',
+      label: '引用文件代码行',
+      hint: '/ref',
+      keywords: 'ref code line cite reference 引用 代码 行',
+      icon: FileCode,
+      run: () => {
+        window.setTimeout(() => onOpenCodeReferenceRef.current?.(), 0)
+      },
+    },
     { id: 'mermaid', label: 'Mermaid 流程图', hint: 'graph', keywords: 'mermaid diagram chart 流程图', icon: Workflow, run: (ed) => ed.chain().focus().setCodeBlock({ language: 'mermaid' }).insertContent('graph TD\n  A[开始] --> B[结束]').run() },
     { id: 'math', label: '数学公式块', hint: '$$', keywords: 'math katex latex 公式', icon: Sigma, run: (ed) => ed.chain().focus().insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } }).run() },
     { id: 'table', label: '插入表格', hint: '3×3', keywords: 'table grid 表格', icon: TableIcon, run: (ed) => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
@@ -1860,6 +1906,28 @@ const MarkdownEditorImpl = forwardRef<EditorCommands, MarkdownEditorProps>(funct
       }
     },
     setLink: (url) => editor?.chain().focus().setLink({ href: url }).run(),
+    insertReferenceLink: (label, href) => {
+      if (mode === 'source') {
+        const range = sourceEditorRef.current?.getSelectionRange() ?? { from: 0, to: 0 }
+        sourceEditorRef.current?.replaceRange(range.from, range.to, `[${label}](${href})`)
+        return
+      }
+      editor
+        ?.chain()
+        .focus()
+        .insertContent([
+          {
+            type: 'text',
+            text: label,
+            marks: [{ type: 'link', attrs: { href } }],
+          },
+          {
+            type: 'text',
+            text: ' ',
+          },
+        ])
+        .run()
+    },
     insertTable: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     toggleBulletList: () => editor?.chain().focus().toggleBulletList().run(),
     toggleOrderedList: () => editor?.chain().focus().toggleOrderedList().run(),

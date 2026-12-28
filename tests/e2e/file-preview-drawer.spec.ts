@@ -65,7 +65,7 @@ test('clicking a code link with #L line anchor highlights the line in read-only 
   await expect(drawer).toBeVisible()
   await expect(drawer.locator('.file-preview-badge')).toHaveText('Python')
   await expect(drawer.locator('.cm-content')).toContainText('from __future__ import annotations')
-  await expect(drawer.locator('.cm-activeLine')).toContainText('from __future__ import annotations')
+  await expect(drawer.locator('.cm-referenced-line')).toContainText('from __future__ import annotations')
 
   await drawer.locator('.cm-content').click()
   await page.keyboard.type('MUTATED')

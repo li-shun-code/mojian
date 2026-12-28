@@ -1,6 +1,6 @@
 use crate::types::{
-    FileNode, TextSearchOptions, WorkspaceImageAsset, WorkspaceSearchResponse,
-    WorkspaceSearchResult,
+    FileNode, TextSearchOptions, WorkspaceFileEntry, WorkspaceImageAsset,
+    WorkspaceSearchResponse, WorkspaceSearchResult,
 };
 use regex::{Regex, RegexBuilder};
 use std::fs;
@@ -8,7 +8,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "mkd"];
-const SKIP_DIRS: &[&str] = &["node_modules", ".git", "target", "dist", "out", ".next"];
+const SKIP_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "target",
+    "dist",
+    "out",
+    ".next",
+    "build",
+    "__pycache__",
+    ".venv",
+    "venv",
+];
+const MAX_WORKSPACE_FILES: usize = 2000;
 const MAX_SEARCH_RESULTS: usize = 300;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
 
@@ -112,6 +124,56 @@ pub fn list_workspace_assets(root: &Path) -> Result<Vec<WorkspaceImageAsset>, St
             .cmp(&right.relative_path.to_lowercase())
     });
     Ok(assets)
+}
+
+pub fn list_workspace_all_files(root: &Path) -> Result<Vec<WorkspaceFileEntry>, String> {
+    if !root.is_dir() {
+        return Err("工作区必须是文件夹".to_string());
+    }
+
+    fn collect_all(root: &Path, dir: &Path, out: &mut Vec<WorkspaceFileEntry>) {
+        if out.len() >= MAX_WORKSPACE_FILES {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut sorted: Vec<_> = entries.flatten().collect();
+        sorted.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+
+        for entry in sorted {
+            if out.len() >= MAX_WORKSPACE_FILES {
+                return;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                collect_all(root, &path, out);
+            } else if file_type.is_file() {
+                let relative_path = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(WorkspaceFileEntry {
+                    name,
+                    path: path.to_string_lossy().to_string(),
+                    relative_path,
+                });
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    collect_all(root, root, &mut files);
+    files.sort_by_key(|a| a.relative_path.to_lowercase());
+    Ok(files)
 }
 
 fn build_search_regex(query: &str, options: &TextSearchOptions) -> Result<Regex, String> {

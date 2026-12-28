@@ -37,6 +37,7 @@ export function installTauriDesktopBridge(): void {
     takeStartupDocument: () => invoke('take_startup_document'),
     listWorkspace: (root) => invoke('list_workspace', { root }),
     listWorkspaceAssets: (root) => invoke<WorkspaceImageAsset[]>('list_workspace_assets', { root }),
+    listWorkspaceFiles: (root) => invoke('list_workspace_files', { root }),
     searchWorkspace: (root, query, options) => invoke('search_workspace', { root, query, options }),
     openDefaultAppsSettings: () => invoke('open_default_apps_settings'),
     readMarkdown: (path) => invoke('read_markdown', { path }),

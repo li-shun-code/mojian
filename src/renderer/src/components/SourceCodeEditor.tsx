@@ -1,12 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { EditorState, Compartment } from '@codemirror/state'
-import { EditorView, drawSelection, dropCursor, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
+import { Decoration, EditorView, drawSelection, dropCursor, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { HighlightStyle, LanguageDescription, bracketMatching, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
+import type { LineRange } from '@shared/document-kind'
 
 export type SourceEditorHandle = {
   focus: () => void
@@ -14,6 +15,7 @@ export type SourceEditorHandle = {
   getSelectionRange: () => { from: number; to: number }
   selectRange: (from: number, to: number) => void
   selectLine: (line: number) => void
+  scrollToLineRange: (range: LineRange) => void
   replaceRange: (from: number, to: number, text: string) => void
   replaceAll: (text: string) => void
   undo: () => void
@@ -28,10 +30,42 @@ type SourceCodeEditorProps = {
   indentSize?: 2 | 4
   autoPair?: boolean
   enableTypewriter?: boolean
+  highlightLines?: LineRange | null
   onChange: (nextValue: string) => void
   onCursorChange: (cursor: { line: number; column: number }) => void
   onSelectionChange?: (selectedText: string) => void
+  onSelectionLineRangeChange?: (range: LineRange) => void
 }
+
+const setHighlightLinesEffect = StateEffect.define<LineRange | null>()
+
+function buildLineHighlightDecorations(state: EditorState, range: LineRange | null): DecorationSet {
+  if (!range || state.doc.lines === 0) return Decoration.none
+  const start = Math.max(1, Math.min(range.startLine, state.doc.lines))
+  const end = Math.max(start, Math.min(range.endLine, state.doc.lines))
+  const builder = new RangeSetBuilder<Decoration>()
+  const lineDeco = Decoration.line({ class: 'cm-referenced-line' })
+  for (let lineNum = start; lineNum <= end; lineNum += 1) {
+    const line = state.doc.line(lineNum)
+    builder.add(line.from, line.from, lineDeco)
+  }
+  return builder.finish()
+}
+
+const referencedLineField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none
+  },
+  update(decorations, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setHighlightLinesEffect)) {
+        return buildLineHighlightDecorations(tr.state, effect.value)
+      }
+    }
+    return tr.docChanged ? decorations.map(tr.changes) : decorations
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
 
 const mojianSourceHighlight = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.35em', color: 'var(--text)' },
@@ -113,9 +147,11 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
     indentSize = 2,
     autoPair = true,
     enableTypewriter = false,
+    highlightLines = null,
     onChange,
     onCursorChange,
     onSelectionChange,
+    onSelectionLineRangeChange,
   },
   ref,
 ) {
@@ -129,11 +165,15 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
   const onChangeRef = useRef(onChange)
   const onCursorChangeRef = useRef(onCursorChange)
   const onSelectionChangeRef = useRef(onSelectionChange)
+  const onSelectionLineRangeChangeRef = useRef(onSelectionLineRangeChange)
+  const highlightLinesRef = useRef(highlightLines)
   const typewriterRef = useRef(enableTypewriter)
 
   onChangeRef.current = onChange
   onCursorChangeRef.current = onCursorChange
   onSelectionChangeRef.current = onSelectionChange
+  onSelectionLineRangeChangeRef.current = onSelectionLineRangeChange
+  highlightLinesRef.current = highlightLines
   typewriterRef.current = enableTypewriter
 
   const centerCursorInScroller = (view: EditorView) => {
@@ -164,6 +204,16 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
         onCursorChangeRef.current({ line: line.number, column: sel.head - line.from + 1 })
         const selected = sel.empty ? '' : update.state.sliceDoc(sel.from, sel.to)
         onSelectionChangeRef.current?.(selected)
+        if (onSelectionLineRangeChangeRef.current) {
+          const startLine = update.state.doc.lineAt(sel.from).number
+          const endLineObj = update.state.doc.lineAt(sel.to)
+          const effectiveEndPos = sel.to > sel.from && endLineObj.from === sel.to ? sel.to - 1 : sel.to
+          const endLine = update.state.doc.lineAt(effectiveEndPos).number
+          onSelectionLineRangeChangeRef.current({
+            startLine: Math.min(startLine, endLine),
+            endLine: Math.max(startLine, endLine),
+          })
+        }
         if (typewriterRef.current) centerCursorInScroller(update.view)
       }
     })
@@ -186,6 +236,7 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
         ),
         syntaxHighlighting(mojianSourceHighlight),
         mojianSourceTheme,
+        referencedLineField,
         indentCompartment.current.of(indentUnit.of(' '.repeat(indentSize))),
         autoPairCompartment.current.of(!readOnly && autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : []),
         readOnlyCompartment.current.of(readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
@@ -197,6 +248,17 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
 
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
+    if (highlightLinesRef.current) {
+      const initialRange = highlightLinesRef.current
+      const clamped = Math.max(1, Math.min(initialRange.startLine, view.state.doc.lines))
+      const line = view.state.doc.line(clamped)
+      view.dispatch({
+        effects: [
+          setHighlightLinesEffect.of(initialRange),
+          EditorView.scrollIntoView(line.from, { y: 'center' }),
+        ],
+      })
+    }
     return () => {
       view.destroy()
       viewRef.current = null
@@ -214,11 +276,33 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
     try {
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: value },
+        effects: setHighlightLinesEffect.of(highlightLinesRef.current ?? null),
       })
     } finally {
       isExternalSyncRef.current = false
     }
   }, [value])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const frame = window.requestAnimationFrame(() => {
+      if (viewRef.current !== view) return
+      if (!highlightLines) {
+        view.dispatch({ effects: setHighlightLinesEffect.of(null) })
+        return
+      }
+      const clamped = Math.max(1, Math.min(highlightLines.startLine, view.state.doc.lines))
+      const line = view.state.doc.line(clamped)
+      view.dispatch({
+        effects: [
+          setHighlightLinesEffect.of(highlightLines),
+          EditorView.scrollIntoView(line.from, { y: 'center' }),
+        ],
+      })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [highlightLines, value])
 
   useEffect(() => {
     const view = viewRef.current
@@ -300,6 +384,18 @@ export const SourceCodeEditor = forwardRef<SourceEditorHandle, SourceCodeEditorP
         effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
       })
       view.focus()
+    },
+    scrollToLineRange: (range) => {
+      const view = viewRef.current
+      if (!view) return
+      const safeLine = Math.max(1, Math.min(range.startLine, view.state.doc.lines))
+      const line = view.state.doc.line(safeLine)
+      view.dispatch({
+        effects: [
+          setHighlightLinesEffect.of(range),
+          EditorView.scrollIntoView(line.from, { y: 'center' }),
+        ],
+      })
     },
     replaceRange: (from, to, text) => {
       const view = viewRef.current
